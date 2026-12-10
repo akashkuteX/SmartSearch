@@ -26,9 +26,26 @@ pool = ConnectionPool(
 )
 
 
+def create_pool():
+    return ConnectionPool(
+        conninfo=conninfo,
+        min_size=settings.db_pool_min_size,
+        max_size=settings.db_pool_max_size,
+        timeout=settings.db_pool_timeout,
+        kwargs={"row_factory": dict_row},
+        open=False,
+    )
+
+
+pool = create_pool()
+
+
 def open_pool():
-    # Establish database connections
-    pool.open(wait=True)
+    global pool
+
+    # Create a fresh pool for each lifecycle
+    pool = create_pool()
+    pool.open(wait=True, timeout=5)
 
 
 def close_pool():

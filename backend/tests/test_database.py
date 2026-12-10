@@ -1,7 +1,7 @@
 from fastapi.testclient import TestClient
 
 from backend.app.main import app
-from backend.app.storage.database import pool
+from backend.app.storage import database
 
 
 def test_database_connectivity():
@@ -11,7 +11,7 @@ def test_database_connectivity():
         assert response.status_code == 200
         assert response.json()["database"] == "healthy"
 
-        with pool.connection() as conn:
+        with database.pool.connection() as conn:
             result = conn.execute(
                 "SELECT current_database() AS name"
             ).fetchone()
