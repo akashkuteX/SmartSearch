@@ -21,6 +21,12 @@ class SearchRepository:
     def __init__(self, client: OpenSearch):
         self.client = client
 
+    def search(self, query: dict) -> dict:
+        return self.client.search(
+            index=INDEX_ALIAS,
+            body=query,
+        )
+      
     def create_index(self):
         # Create the physical index and alias
         if not self.client.indices.exists(index=INDEX_NAME):
