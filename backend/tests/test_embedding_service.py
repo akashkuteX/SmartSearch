@@ -14,7 +14,7 @@ from backend.app.embeddings.embedding_service import (
 def embedder():
     model = Mock()
 
-    model.get_sentence_embedding_dimension.return_value = 384
+    model.get_embedding_dimension.return_value = 384
 
     def encode(texts, **kwargs):
         vectors = np.ones(
@@ -81,7 +81,7 @@ def test_empty_query(embedder):
 def test_invalid_model_dimension():
     model = Mock()
 
-    model.get_sentence_embedding_dimension.return_value = 768
+    model.get_embedding_dimension.return_value = 768
 
     with pytest.raises(ValueError):
         EmbeddingService(model=model, device="cpu")

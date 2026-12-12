@@ -25,7 +25,7 @@ class EmbeddingService:
         )
 
         self.dimension = (
-            self.model.get_sentence_embedding_dimension()
+            self.model.get_embedding_dimension()
         )
 
         if self.dimension != EMBEDDING_DIMENSION:
