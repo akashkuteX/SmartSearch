@@ -3,3 +3,4 @@ uvicorn
 pydantic-settings
 psycopg[binary,pool]
 opensearch-py
+sentence-transformers
