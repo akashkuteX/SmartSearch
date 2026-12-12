@@ -9,7 +9,7 @@ from backend.app.search.query_builder import QueryBuilder
 from backend.app.storage.search_repository import (
     SearchRepository,
 )
-
+from time import perf_counter
 
 class KeywordSearchService:
 
@@ -20,7 +20,7 @@ class KeywordSearchService:
         self,
         request: SearchRequest,
     ) -> SearchResponse:
-
+        start = perf_counter()
         # Construct the search query
         query = QueryBuilder.build(request)
 
@@ -45,5 +45,7 @@ class KeywordSearchService:
             page=request.page,
             page_size=request.page_size,
             total_pages=ceil(total / request.page_size),
-            took_ms=response["took"],
+            took_ms=round(
+                    (perf_counter() - start) * 1000
+                ),
         )
