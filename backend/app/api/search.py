@@ -20,6 +20,14 @@ from backend.app.search.keyword_service import (
     KeywordSearchService,
 )
 
+from backend.app.api.dependencies import (
+    get_semantic_service,
+)
+
+from backend.app.search.semantic_service import (
+    SemanticSearchService,
+)
+
 
 router = APIRouter(
     prefix="/v1",
@@ -49,6 +57,10 @@ def search_products(
         "rating",
     ] = "relevance",
     service: KeywordSearchService = Depends(get_keyword_service),
+    mode: Literal["keyword", "semantic"] = "keyword",
+    semantic_service: SemanticSearchService = Depends(
+    get_semantic_service
+),
 ):
     try:
         # Validate cross-field constraints
@@ -78,8 +90,15 @@ def search_products(
         ) from error
 
     try:
-        return service.search(request)
+        if mode == "semantic":
+            return semantic_service.search(request)
 
+        return service.search(request)
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        ) from error
     except ConnectionTimeout as error:
         raise HTTPException(
             status_code=504,

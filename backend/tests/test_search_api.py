@@ -10,6 +10,9 @@ from opensearchpy.exceptions import (
 from backend.app.main import app
 from backend.app.api.dependencies import get_keyword_service
 from backend.app.models.search import SearchResponse
+from backend.app.api.dependencies import (
+    get_semantic_service,
+)
 
 
 @pytest.fixture
@@ -29,7 +32,9 @@ def api():
     app.dependency_overrides[get_keyword_service] = (
         lambda: service
     )
-
+    app.dependency_overrides[get_semantic_service] = (
+    lambda: Mock()
+)
     client = TestClient(app)
 
     try:

@@ -14,6 +14,9 @@ from backend.app.storage.search_client import (
 )
 
 from backend.app.api.search import router as search_router
+from backend.app.embeddings.embedding_service import (
+    EmbeddingService,
+)
 
 
 @asynccontextmanager
@@ -21,17 +24,24 @@ async def lifespan(app: FastAPI):
     await run_in_threadpool(open_pool)
 
     try:
-        # Initialize the shared search client
         app.state.search_client = create_search_client()
 
         try:
+            # Initialize the shared embedding model
+            app.state.embedder = await run_in_threadpool(
+                EmbeddingService
+            )
+
             yield
+
         finally:
             await run_in_threadpool(
                 app.state.search_client.close
             )
+
     finally:
         await run_in_threadpool(close_pool)
+
 
 app = FastAPI(
     title="SmartSearch",
@@ -39,7 +49,9 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
 app.include_router(search_router)
+
 
 @app.get("/health")
 def health():
@@ -56,6 +68,7 @@ def readiness():
     try:
         if not check_database():
             raise RuntimeError("Database unavailable")
+
     except Exception:
         raise HTTPException(
             status_code=503,
