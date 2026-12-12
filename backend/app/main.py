@@ -9,18 +9,29 @@ from backend.app.storage.database import (
     check_database,
 )
 
+from backend.app.storage.search_client import (
+    create_search_client,
+)
+
+from backend.app.api.search import router as search_router
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    # Open connections during application startup
     await run_in_threadpool(open_pool)
 
     try:
-        yield
-    finally:
-        # Close connections during shutdown
-        await run_in_threadpool(close_pool)
+        # Initialize the shared search client
+        app.state.search_client = create_search_client()
 
+        try:
+            yield
+        finally:
+            await run_in_threadpool(
+                app.state.search_client.close
+            )
+    finally:
+        await run_in_threadpool(close_pool)
 
 app = FastAPI(
     title="SmartSearch",
@@ -28,7 +39,7 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
-
+app.include_router(search_router)
 
 @app.get("/health")
 def health():
