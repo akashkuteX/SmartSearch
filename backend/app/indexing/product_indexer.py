@@ -56,6 +56,16 @@ def index_catalog(batch_size: int = 500):
         database.open_pool()
         repository.create_index()
 
+        # Prevent legacy indexing into the vector-enabled catalog
+        active_indexes = client.indices.get_alias(
+            name="products"
+        )
+
+        if set(active_indexes) != {"products_v1"}:
+            raise RuntimeError(
+                "Legacy indexer disabled. Use vector_indexer instead."
+            )
+
         with database.pool.connection() as conn:
             # Stream products using a server-side cursor
             with conn.cursor(name="catalog_indexing") as cursor:
