@@ -11,7 +11,36 @@ from backend.app.search.semantic_service import (
     SemanticSearchService,
 )
 
+from backend.app.search.parallel_retriever import (
+    ParallelRetriever,
+)
+from backend.app.search.rank_fusion import (
+    ReciprocalRankFusion,
+)
+from backend.app.search.hybrid_service import (
+    HybridSearchService,
+)
 
+
+
+def get_hybrid_service(
+    request: Request,
+) -> HybridSearchService:
+
+    keyword_service = get_keyword_service(request)
+
+    semantic_service = get_semantic_service(request)
+
+    retriever = ParallelRetriever(
+        keyword_service=keyword_service,
+        semantic_service=semantic_service,
+        executor=request.app.state.search_executor,
+    )
+
+    return HybridSearchService(
+        retriever=retriever,
+        fusion=ReciprocalRankFusion(),
+    )
 def get_semantic_service(
     request: Request,
 ) -> SemanticSearchService:

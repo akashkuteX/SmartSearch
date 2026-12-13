@@ -13,6 +13,12 @@ from backend.app.models.search import SearchResponse
 from backend.app.api.dependencies import (
     get_semantic_service,
 )
+from backend.app.api.dependencies import (
+    get_hybrid_service,
+)
+from backend.app.search.parallel_retriever import (
+    RetrievalError,
+)
 
 
 @pytest.fixture
@@ -33,6 +39,9 @@ def api():
         lambda: service
     )
     app.dependency_overrides[get_semantic_service] = (
+    lambda: Mock()
+)
+    app.dependency_overrides[get_hybrid_service] = (
     lambda: Mock()
 )
     client = TestClient(app)
@@ -145,3 +154,76 @@ def test_search_timeout(api):
     response = client.get("/v1/search")
 
     assert response.status_code == 504
+
+def test_hybrid_api():
+
+    hybrid = Mock()
+
+    hybrid.search.return_value = SearchResponse(
+        query="headphones",
+        results=[],
+        total=0,
+        page=1,
+        page_size=20,
+        total_pages=0,
+        took_ms=10,
+        mode="hybrid",
+        degraded=False,
+    )
+
+    app.dependency_overrides.update({
+        get_keyword_service: lambda: Mock(),
+        get_semantic_service: lambda: Mock(),
+        get_hybrid_service: lambda: hybrid,
+    })
+
+    try:
+        client = TestClient(app)
+
+        response = client.get(
+            "/v1/search",
+            params={
+                "q": "headphones",
+                "mode": "hybrid",
+            },
+        )
+
+        assert response.status_code == 200
+        assert response.json()["mode"] == "hybrid"
+        assert response.json()["degraded"] is False
+
+        hybrid.search.assert_called_once()
+
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_hybrid_api_unavailable():
+
+    hybrid = Mock()
+
+    hybrid.search.side_effect = RetrievalError(
+        "All retrieval mechanisms failed"
+    )
+
+    app.dependency_overrides.update({
+        get_keyword_service: lambda: Mock(),
+        get_semantic_service: lambda: Mock(),
+        get_hybrid_service: lambda: hybrid,
+    })
+
+    try:
+        client = TestClient(app)
+
+        response = client.get(
+            "/v1/search",
+            params={
+                "q": "headphones",
+                "mode": "hybrid",
+            },
+        )
+
+        assert response.status_code == 503
+
+    finally:
+        app.dependency_overrides.clear()

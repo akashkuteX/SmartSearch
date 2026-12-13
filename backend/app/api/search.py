@@ -10,7 +10,11 @@ from opensearchpy.exceptions import (
 )
 from pydantic import ValidationError
 
-from backend.app.api.dependencies import get_keyword_service
+from backend.app.api.dependencies import (
+    get_keyword_service,
+    get_semantic_service,
+    get_hybrid_service,
+)
 from backend.app.models.search import (
     SearchFilters,
     SearchRequest,
@@ -19,13 +23,14 @@ from backend.app.models.search import (
 from backend.app.search.keyword_service import (
     KeywordSearchService,
 )
-
-from backend.app.api.dependencies import (
-    get_semantic_service,
-)
-
 from backend.app.search.semantic_service import (
     SemanticSearchService,
+)
+from backend.app.search.hybrid_service import (
+    HybridSearchService,
+)
+from backend.app.search.parallel_retriever import (
+    RetrievalError,
 )
 
 
@@ -56,11 +61,20 @@ def search_products(
         "price_desc",
         "rating",
     ] = "relevance",
-    service: KeywordSearchService = Depends(get_keyword_service),
-    mode: Literal["keyword", "semantic"] = "keyword",
+    mode: Literal[
+        "keyword",
+        "semantic",
+        "hybrid",
+    ] = "keyword",
+    service: KeywordSearchService = Depends(
+        get_keyword_service
+    ),
     semantic_service: SemanticSearchService = Depends(
-    get_semantic_service
-),
+        get_semantic_service
+    ),
+    hybrid_service: HybridSearchService = Depends(
+        get_hybrid_service
+    ),
 ):
     try:
         # Validate cross-field constraints
@@ -79,6 +93,7 @@ def search_products(
                 min_rating=min_rating,
             ),
         )
+
     except ValidationError as error:
         raise HTTPException(
             status_code=422,
@@ -90,15 +105,34 @@ def search_products(
         ) from error
 
     try:
+        # Route hybrid search requests
+        if mode == "hybrid":
+
+            # Support filter-only browsing
+            if not request.query.strip():
+                return service.search(request)
+
+            return hybrid_service.search(request)
+
+        # Route semantic search requests
         if mode == "semantic":
             return semantic_service.search(request)
 
+        # Default to keyword search
         return service.search(request)
+
+    except RetrievalError as error:
+        raise HTTPException(
+            status_code=503,
+            detail="Search temporarily unavailable",
+        ) from error
+
     except ValueError as error:
         raise HTTPException(
             status_code=422,
             detail=str(error),
         ) from error
+
     except ConnectionTimeout as error:
         raise HTTPException(
             status_code=504,

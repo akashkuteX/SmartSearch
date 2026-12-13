@@ -17,31 +17,41 @@ from backend.app.api.search import router as search_router
 from backend.app.embeddings.embedding_service import (
     EmbeddingService,
 )
+from concurrent.futures import ThreadPoolExecutor
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await run_in_threadpool(open_pool)
+
+    open_pool()
 
     try:
         app.state.search_client = create_search_client()
 
         try:
-            # Initialize the shared embedding model
             app.state.embedder = await run_in_threadpool(
                 EmbeddingService
             )
 
-            yield
-
-        finally:
-            await run_in_threadpool(
-                app.state.search_client.close
+            app.state.search_executor = ThreadPoolExecutor(
+                max_workers=4,
+                thread_name_prefix="search",
             )
 
-    finally:
-        await run_in_threadpool(close_pool)
+            try:
+                yield
 
+            finally:
+                await run_in_threadpool(
+                    app.state.search_executor.shutdown,
+                    wait=True,
+                )
+
+        finally:
+            app.state.search_client.close()
+
+    finally:
+        close_pool()
 
 app = FastAPI(
     title="SmartSearch",

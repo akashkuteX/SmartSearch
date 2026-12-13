@@ -12,6 +12,7 @@ from backend.app.models.search import (
 from backend.app.search.parallel_retriever import (
     ParallelRetriever,
     CANDIDATE_LIMIT,
+    RetrievalError,
 )
 
 
@@ -199,20 +200,65 @@ def test_latency_measurement(retriever):
     assert result.took_ms >= 0
 
 
-def test_retrieval_failure_propagates(
-    retriever, services
-):
+def test_semantic_failure(retriever, services):
 
     keyword, semantic = services
 
     semantic.search.side_effect = RuntimeError(
-        "Embedding model unavailable"
+        "Embedding unavailable"
     )
 
-    with pytest.raises(
-        RuntimeError,
-        match="Embedding model unavailable",
-    ):
+    result = retriever.retrieve(
+        SearchRequest(query="headphones")
+    )
+
+    assert result.keyword is not None
+    assert result.semantic is None
+    assert result.degraded is True
+
+
+def test_keyword_failure(retriever, services):
+
+    keyword, semantic = services
+
+    keyword.search.side_effect = RuntimeError(
+        "Keyword retrieval unavailable"
+    )
+
+    result = retriever.retrieve(
+        SearchRequest(query="headphones")
+    )
+
+    assert result.keyword is None
+    assert result.semantic is not None
+    assert result.degraded is True
+
+
+def test_both_branches_fail(retriever, services):
+
+    keyword, semantic = services
+
+    keyword.search.side_effect = RuntimeError(
+        "OpenSearch unavailable"
+    )
+
+    semantic.search.side_effect = RuntimeError(
+        "OpenSearch unavailable"
+    )
+
+    with pytest.raises(RetrievalError):
+
         retriever.retrieve(
             SearchRequest(query="headphones")
         )
+
+
+def test_empty_results_not_degraded(retriever):
+
+    result = retriever.retrieve(
+        SearchRequest(query="headphones")
+    )
+
+    assert result.keyword.results == []
+    assert result.semantic.results == []
+    assert result.degraded is False

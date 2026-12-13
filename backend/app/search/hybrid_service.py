@@ -51,8 +51,25 @@ class HybridSearchService:
         # Retrieve both candidate lists
         retrieval = self.retriever.retrieve(request)
 
-        keyword_hits = retrieval.keyword.results
-        semantic_hits = retrieval.semantic.results
+        keyword_hits = (
+        retrieval.keyword.results
+        if retrieval.keyword is not None
+        else []
+    )
+
+        semantic_hits = (
+            retrieval.semantic.results
+            if retrieval.semantic is not None
+            else []
+        )
+
+        mode = "hybrid"
+
+        if retrieval.keyword is None:
+            mode = "semantic"
+
+        elif retrieval.semantic is None:
+            mode = "keyword"
 
         # Map product IDs to product information
         products = {}
@@ -100,6 +117,8 @@ class HybridSearchService:
             took_ms=round(
                 (perf_counter() - start) * 1000
             ),
+            mode=mode,
+            degraded=retrieval.degraded,
         )
 
     @staticmethod

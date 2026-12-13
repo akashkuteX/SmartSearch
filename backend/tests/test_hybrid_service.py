@@ -295,3 +295,48 @@ def test_partial_final_page(service, retriever):
     assert response.total == 200
     assert response.total_pages == 7
     assert len(response.results) == 20
+
+def test_keyword_fallback(service, retriever):
+
+    retrieval = retriever.retrieve.return_value
+    retrieval.semantic = None
+
+    response = service.search(
+        SearchRequest(query="headphones")
+    )
+
+    assert response.mode == "keyword"
+    assert response.degraded is True
+    assert response.total == 3
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3]
+
+
+def test_semantic_fallback(service, retriever):
+
+    retrieval = retriever.retrieve.return_value
+    retrieval.keyword = None
+
+    response = service.search(
+        SearchRequest(query="headphones")
+    )
+
+    assert response.mode == "semantic"
+    assert response.degraded is True
+    assert response.total == 3
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [2, 3, 4]
+
+
+def test_normal_hybrid_metadata(service):
+
+    response = service.search(
+        SearchRequest(query="headphones")
+    )
+
+    assert response.mode == "hybrid"
+    assert response.degraded is False

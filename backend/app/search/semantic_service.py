@@ -113,4 +113,5 @@ class SemanticSearchService:
             took_ms=round(
                 (perf_counter() - start) * 1000
             ),
+            mode="semantic",
         )
