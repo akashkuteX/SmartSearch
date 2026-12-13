@@ -8,7 +8,7 @@ from urllib.request import urlopen
 
 BASE_URL = "http://127.0.0.1:8001/v1/search"
 
-MODES = ["keyword", "semantic"]
+MODES = ["keyword", "semantic", "hybrid"]
 
 ITERATIONS = 10
 
@@ -76,29 +76,40 @@ def benchmark():
         mode: [] for mode in MODES
     }
 
-    # Warm up both retrieval mechanisms
+    # Warm up all retrieval modes
     for query in QUERIES:
         for mode in MODES:
             execute_search(query, mode)
 
     print("Warm-up completed")
 
-    # Alternate retrieval order to reduce ordering bias
     for iteration in range(ITERATIONS):
 
-        modes = (
-            MODES
-            if iteration % 2 == 0
-            else MODES[::-1]
-        )
+        for index, query in enumerate(QUERIES):
 
-        for query in QUERIES:
+            # Rotate execution order to reduce bias
+            offset = (iteration + index) % len(MODES)
+
+            modes = MODES[offset:] + MODES[:offset]
+
             for mode in modes:
 
-                _, elapsed = execute_search(
-                    query,
-                    mode,
+                result, elapsed = execute_search(
+                    query, mode
                 )
+
+                # Reject degraded benchmark responses
+                if result.get("degraded"):
+                    raise RuntimeError(
+                        f"Degraded response: {mode}"
+                    )
+
+                if result.get("mode") != mode:
+                    raise RuntimeError(
+                        f"Requested mode: {mode}, "
+                        f"returned mode: {result.get('mode')}, "
+                        f"query: {query}"
+                    )
 
                 measurements[mode].append(elapsed)
 

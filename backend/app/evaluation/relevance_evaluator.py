@@ -2,12 +2,15 @@ from statistics import mean
 
 from backend.app.evaluation.compare_search import (
     execute_search,
+    MODES,
 )
 from backend.app.evaluation.metrics import (
     precision_at_k,
     reciprocal_rank,
 )
 
+
+TOP_K = 5
 
 QUERIES = [
     "USB Type C cable",
@@ -21,19 +24,33 @@ QUERIES = [
 def evaluate():
 
     scores = {
-        "keyword": [],
-        "semantic": [],
+        mode: []
+        for mode in MODES
     }
 
     for query in QUERIES:
 
         print(f"\nQuery: {query}")
 
-        for mode in ["keyword", "semantic"]:
+        # Reuse product judgments across retrieval modes
+        judgments = {}
+
+        for mode in MODES:
 
             result, _ = execute_search(query, mode)
 
-            products = result["results"]
+            # Reject degraded responses
+            if result.get("degraded"):
+                raise RuntimeError(
+                    f"Degraded response: {mode}"
+                )
+
+            if result.get("mode") != mode:
+                raise RuntimeError(
+                    f"Unexpected response mode: {mode}"
+                )
+
+            products = result["results"][:TOP_K]
 
             retrieved = []
             relevant = set()
@@ -46,19 +63,28 @@ def evaluate():
 
                 retrieved.append(product_id)
 
-                print(
-                    f"\n{rank}. {product['title']}"
-                )
-
+                print(f"\n{rank}. {product['title']}")
                 print(f"Price: {product['price']}")
 
-                while True:
-                    answer = input(
-                        "Relevant? (y/n): "
-                    ).strip().lower()
+                # Reuse existing relevance judgment
+                if product_id in judgments:
 
-                    if answer in {"y", "n"}:
-                        break
+                    answer = judgments[product_id]
+
+                    print(f"Previous judgment: {answer}")
+
+                else:
+
+                    while True:
+
+                        answer = input(
+                            "Relevant? (y/n): "
+                        ).strip().lower()
+
+                        if answer in {"y", "n"}:
+                            break
+
+                    judgments[product_id] = answer
 
                 if answer == "y":
                     relevant.add(product_id)
@@ -67,7 +93,7 @@ def evaluate():
                 "precision": precision_at_k(
                     retrieved,
                     relevant,
-                    5,
+                    TOP_K,
                 ),
                 "rr": reciprocal_rank(
                     retrieved,
@@ -75,7 +101,9 @@ def evaluate():
                 ),
             })
 
-    print("\nRelevance summary:")
+    print("\n" + "=" * 50)
+    print("Relevance summary")
+    print("=" * 50)
 
     for mode, results in scores.items():
 
@@ -90,8 +118,9 @@ def evaluate():
         )
 
         print(f"\nMode: {mode}")
-        print(f"Precision@5: {precision:.4f}")
-        print(f"MRR@5: {mrr:.4f}")
+        print(f"Queries evaluated: {len(results)}")
+        print(f"Precision@{TOP_K}: {precision:.4f}")
+        print(f"MRR@{TOP_K}: {mrr:.4f}")
 
 
 if __name__ == "__main__":
