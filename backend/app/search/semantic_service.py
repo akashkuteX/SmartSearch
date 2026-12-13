@@ -32,9 +32,10 @@ class SemanticSearchService:
                 "Semantic search requires a query"
             )
 
-        if request.page * request.page_size > (
-            SEMANTIC_CANDIDATE_LIMIT
-        ):
+        # Validate pagination offset
+        offset = (request.page - 1) * request.page_size
+
+        if offset >= SEMANTIC_CANDIDATE_LIMIT:
             raise ValueError(
                 "Semantic pagination exceeds candidate limit"
             )
@@ -57,7 +58,7 @@ class SemanticSearchService:
             for hit in response["hits"]["hits"]
         ]
 
-        # Sort only within retrieved semantic candidates
+        # Sort within retrieved semantic candidates
         if request.sort_by == "price_asc":
             results.sort(
                 key=lambda item: (
@@ -93,10 +94,7 @@ class SemanticSearchService:
 
         total = len(results)
 
-        offset = (
-            request.page - 1
-        ) * request.page_size
-
+        # Apply pagination after sorting
         page_results = results[
             offset:offset + request.page_size
         ]
@@ -111,7 +109,9 @@ class SemanticSearchService:
                 total / request.page_size
             ),
             took_ms=round(
-                (perf_counter() - start) * 1000
+                (perf_counter() - start) * 1000,
+                2,
             ),
             mode="semantic",
+            degraded=False,
         )

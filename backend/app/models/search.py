@@ -86,6 +86,6 @@ class SearchResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
-    took_ms: int
+    took_ms: float
     mode: Literal["keyword", "semantic", "hybrid"] = "keyword"
     degraded: bool = False
