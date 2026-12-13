@@ -1,4 +1,5 @@
 import logging
+
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from time import perf_counter
@@ -7,12 +8,8 @@ from backend.app.models.search import (
     SearchRequest,
     SearchResponse,
 )
-from backend.app.search.keyword_service import (
-    KeywordSearchService,
-)
-from backend.app.search.semantic_service import (
-    SemanticSearchService,
-)
+from backend.app.search.keyword_service import KeywordSearchService
+from backend.app.search.semantic_service import SemanticSearchService
 
 
 logger = logging.getLogger(__name__)
@@ -53,13 +50,12 @@ class ParallelRetriever:
         branch: str,
     ) -> SearchResponse | None:
 
+        # Handle individual retrieval failures
         try:
             return future.result()
 
         except Exception:
-            logger.exception(
-                "%s retrieval failed", branch
-            )
+            logger.exception("%s retrieval failed", branch)
             return None
 
     def retrieve(
@@ -69,16 +65,17 @@ class ParallelRetriever:
 
         start = perf_counter()
 
-        # Retrieve relevance-ranked candidates
+        # Prepare candidate retrieval request
         candidate_request = request.model_copy(
+            deep=True,
             update={
                 "page": 1,
                 "page_size": CANDIDATE_LIMIT,
                 "sort_by": "relevance",
             },
-            deep=True,
         )
 
+        # Execute keyword and semantic retrieval concurrently
         keyword_future = self.executor.submit(
             self.keyword_service.search,
             candidate_request.model_copy(deep=True),
@@ -89,15 +86,11 @@ class ParallelRetriever:
             candidate_request.model_copy(deep=True),
         )
 
-        # Isolate retrieval failures
-        keyword = self.collect(
-            keyword_future, "keyword"
-        )
+        # Collect independent retrieval results
+        keyword = self.collect(keyword_future, "keyword")
+        semantic = self.collect(semantic_future, "semantic")
 
-        semantic = self.collect(
-            semantic_future, "semantic"
-        )
-
+        # Fail only when both retrieval mechanisms fail
         if keyword is None and semantic is None:
             raise RetrievalError(
                 "All retrieval mechanisms failed"
@@ -111,66 +104,3 @@ class ParallelRetriever:
                 2,
             ),
         )
-
-    def test_semantic_failure(retriever, services):
-
-        keyword, semantic = services
-
-        semantic.search.side_effect = RuntimeError(
-            "Embedding unavailable"
-        )
-
-        result = retriever.retrieve(
-            SearchRequest(query="headphones")
-        )
-
-        assert result.keyword is not None
-        assert result.semantic is None
-        assert result.degraded is True
-
-
-    def test_keyword_failure(retriever, services):
-
-        keyword, semantic = services
-
-        keyword.search.side_effect = RuntimeError(
-            "Keyword retrieval unavailable"
-        )
-
-        result = retriever.retrieve(
-            SearchRequest(query="headphones")
-        )
-
-        assert result.keyword is None
-        assert result.semantic is not None
-        assert result.degraded is True
-
-
-    def test_both_branches_fail(retriever, services):
-
-        keyword, semantic = services
-
-        keyword.search.side_effect = RuntimeError(
-            "OpenSearch unavailable"
-        )
-
-        semantic.search.side_effect = RuntimeError(
-            "OpenSearch unavailable"
-        )
-
-        with pytest.raises(RetrievalError):
-
-            retriever.retrieve(
-                SearchRequest(query="headphones")
-            )
-
-
-    def test_empty_results_not_degraded(retriever):
-
-        result = retriever.retrieve(
-            SearchRequest(query="headphones")
-        )
-
-        assert result.keyword.results == []
-        assert result.semantic.results == []
-        assert result.degraded is False

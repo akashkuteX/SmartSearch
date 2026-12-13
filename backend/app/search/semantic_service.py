@@ -40,16 +40,19 @@ class SemanticSearchService:
                 "Semantic pagination exceeds candidate limit"
             )
 
-        # Encode the query once
+        # Generate query embedding
         vector = self.embedder.embed_query(query)
 
+        # Build semantic search query
         body = SemanticQueryBuilder.build(
             request,
             vector,
         )
 
+        # Retrieve semantic candidates
         response = self.repository.search(body)
 
+        # Convert search hits into response models
         results = [
             SearchHit(
                 **hit["_source"],
