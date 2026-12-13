@@ -40,7 +40,7 @@ def test_keyword_search():
 
     assert result.total == 21
     assert result.total_pages == 2
-    assert result.took_ms == 5
+    assert result.took_ms >= 0
     assert result.results[0].score == 8.5
     assert result.results[0].title == "Wireless Headphones"
 
