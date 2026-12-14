@@ -14,6 +14,10 @@ class Settings(BaseSettings):
     db_pool_max_size: int = 10
     db_pool_timeout: float = 5.0
 
+    ollama_host: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen3:1.7b"
+    ollama_timeout: float = 30.0
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
