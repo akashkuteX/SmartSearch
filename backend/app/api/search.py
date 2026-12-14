@@ -33,6 +33,13 @@ from backend.app.search.parallel_retriever import (
     RetrievalError,
 )
 
+from backend.app.api.dependencies import (
+    get_query_understanding_service,
+)
+from backend.app.search.query_understanding_service import (
+    QueryUnderstandingService,
+)
+
 
 router = APIRouter(
     prefix="/v1",
@@ -75,6 +82,10 @@ def search_products(
     hybrid_service: HybridSearchService = Depends(
         get_hybrid_service
     ),
+    enrich: bool = False,
+    understanding_service: QueryUnderstandingService = Depends(
+        get_query_understanding_service
+),
 ):
     try:
         # Validate cross-field constraints
@@ -106,20 +117,27 @@ def search_products(
 
     try:
         # Route hybrid search requests
-        if mode == "hybrid":
+        # Execute requested retrieval strategy
+        if mode == "hybrid" and request.query.strip():
+            response = hybrid_service.search(request)
 
-            # Support filter-only browsing
-            if not request.query.strip():
-                return service.search(request)
+        elif mode == "semantic":
+            response = semantic_service.search(request)
 
-            return hybrid_service.search(request)
+        else:
+            response = service.search(request)
 
-        # Route semantic search requests
-        if mode == "semantic":
-            return semantic_service.search(request)
+        # Attach optional query interpretation
+        if enrich and request.query.strip():
+            interpretation = understanding_service.understand(
+                request.query
+            )
 
-        # Default to keyword search
-        return service.search(request)
+            response = response.model_copy(
+                update={"query_understanding": interpretation}
+            )
+
+        return response
 
     except RetrievalError as error:
         raise HTTPException(

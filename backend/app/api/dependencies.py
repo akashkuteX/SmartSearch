@@ -20,8 +20,25 @@ from backend.app.search.rank_fusion import (
 from backend.app.search.hybrid_service import (
     HybridSearchService,
 )
+from backend.app.core.config import settings
+from backend.app.llm.gateway import LLMGateway
+from backend.app.llm.ollama_provider import OllamaProvider
+from backend.app.search.query_understanding_service import (
+    QueryUnderstandingService,
+)
 
 
+# Build query understanding dependency
+def get_query_understanding_service() -> QueryUnderstandingService:
+    provider = OllamaProvider(
+        host=settings.ollama_host,
+        model=settings.ollama_model,
+        timeout=settings.ollama_timeout,
+    )
+
+    gateway = LLMGateway(provider)
+
+    return QueryUnderstandingService(gateway)
 
 def get_hybrid_service(
     request: Request,

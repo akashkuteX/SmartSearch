@@ -4,6 +4,10 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
+from backend.app.models.query_understanding import (
+    QueryUnderstanding,
+)
+
 
 class SearchFilters(BaseModel):
     min_price: Decimal | None = Field(default=None, ge=0)
@@ -89,3 +93,4 @@ class SearchResponse(BaseModel):
     took_ms: float
     mode: Literal["keyword", "semantic", "hybrid"] = "keyword"
     degraded: bool = False
+    query_understanding: QueryUnderstanding | None = None
