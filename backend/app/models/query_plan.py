@@ -74,6 +74,10 @@ class QueryExecutionPlan(BaseModel):
         default_factory=ExtractedFilters
     )
 
+    filter_conflicts: list[
+        Literal["price_range", "currency", "brand"]
+    ] = Field(default_factory=list, max_length=3)
+
     hard_attributes: list[QueryAttribute] = Field(
         default_factory=list,
         max_length=20,

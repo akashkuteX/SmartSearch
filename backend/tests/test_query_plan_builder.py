@@ -242,3 +242,27 @@ def test_normalize_query_whitespace(
 
     assert plan.original_query == QUERY
     assert plan.search_query == QUERY
+
+def test_plan_exposes_filter_conflicts(
+    builder, request_data, understanding
+):
+    request_data.filters = SearchFilters(
+        min_price=Decimal("3000")
+    )
+
+    plan = builder.build(request_data, understanding)
+
+    assert plan.filter_conflicts == ["price_range"]
+    assert plan.filters.min_price == Decimal("3000")
+    assert (
+        plan.extracted_filters.max_price
+        == Decimal("2000")
+    )
+
+
+def test_plan_without_filter_conflicts(
+    builder, request_data, understanding
+):
+    plan = builder.build(request_data, understanding)
+
+    assert plan.filter_conflicts == []

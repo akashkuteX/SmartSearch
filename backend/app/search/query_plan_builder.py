@@ -9,9 +9,15 @@ from backend.app.models.query_understanding import (
 )
 from backend.app.models.search import SearchRequest
 
+from backend.app.search.filter_conflict_detector import (
+    FilterConflictDetector,
+)
+
 
 class QueryPlanBuilder:
 
+    def __init__(self):
+        self.conflict_detector = FilterConflictDetector()
     def build(
         self,
         request: SearchRequest,
@@ -63,4 +69,8 @@ class QueryPlanBuilder:
             ),
             hard_attributes=hard_attributes,
             soft_attributes=soft_attributes,
+            filter_conflicts=self.conflict_detector.detect(
+                request.filters,
+                understanding.filters,
+            ),
         )
