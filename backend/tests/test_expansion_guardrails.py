@@ -151,6 +151,7 @@ def test_product_role(
         ("20000 mAh Power Bank", False),
         ("USB Charging Cable", True),
         ("Power Bank Cable", True),
+        ("Power Bank Charging Cable", True),
         ("Samsung Wall Charger", True),
         ("Samsung Travel Adapter", True),
         ("Power Bank Organizer Bag", True),

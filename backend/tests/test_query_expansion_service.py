@@ -23,6 +23,11 @@ from backend.app.models.query_understanding import (
 from backend.app.search.query_expansion_service import (
     QueryExpansionService,
 )
+from backend.app.models.query_understanding import (
+    QueryAttribute,
+    QueryIntent,
+    QueryUnderstanding,
+)
 
 
 @pytest.fixture
@@ -308,3 +313,242 @@ def test_reject_excess_candidate_input(
         service.expand(understanding, candidates)
 
     gateway.generate_structured.assert_not_called()
+
+def test_reject_hard_connectivity_conflict(
+    service, gateway, understanding, candidates
+):
+    understanding.attributes = [
+        QueryAttribute(
+            name="connectivity",
+            value="wireless",
+            constraint="hard",
+        )
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidate.product_id
+                for candidate in candidates
+            ]
+        )
+    )
+
+    result = service.expand(
+        understanding, candidates
+    )
+
+    assert result == [
+        candidates[1],
+        candidates[2],
+    ]
+
+
+def test_preserve_soft_connectivity_preference(
+    service, gateway, understanding, candidates
+):
+    understanding.attributes = [
+        QueryAttribute(
+            name="connectivity",
+            value="wireless",
+            constraint="soft",
+        )
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidates[0].product_id
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == [candidates[0]]
+
+
+def test_all_selected_candidates_rejected(
+    service, gateway, understanding, candidates
+):
+    understanding.attributes = [
+        QueryAttribute(
+            name="connectivity",
+            value="wireless",
+            constraint="hard",
+        )
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidates[0].product_id
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == []
+
+    gateway.generate_structured.assert_called_once()
+
+
+def test_reject_incompatible_device(service, gateway):
+    understanding = QueryUnderstanding(
+        original_query=(
+            "something to protect my phone from scratches"
+        ),
+        rewritten_query=(
+            "something to protect my phone from scratches"
+        ),
+        intent=QueryIntent.USE_CASE_SEARCH,
+    )
+
+    candidates = [
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="Samsung Tab S6 Screen Protector",
+        ),
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="iPhone Screen Protector",
+        ),
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidate.product_id
+                for candidate in candidates
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == [candidates[1]]
+
+
+def test_reject_incorrect_product_role(service, gateway):
+    query = "device to connect my laptop to a monitor"
+
+    understanding = QueryUnderstanding(
+        original_query=query,
+        rewritten_query=query,
+        intent=QueryIntent.USE_CASE_SEARCH,
+    )
+
+    candidates = [
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="Acer LCD Monitor",
+        ),
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="HDMI to VGA Adapter",
+        ),
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidate.product_id
+                for candidate in candidates
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == [candidates[1]]
+
+
+def test_reject_charging_accessory(service, gateway):
+    query = "charge my phone without a wall socket"
+
+    understanding = QueryUnderstanding(
+        original_query=query,
+        rewritten_query=query,
+        intent=QueryIntent.USE_CASE_SEARCH,
+    )
+
+    candidates = [
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="Power Bank Charging Cable",
+        ),
+        ExpansionCandidate(
+            product_id=uuid4(),
+            title="20000 mAh Power Bank",
+        ),
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidate.product_id
+                for candidate in candidates
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == [candidates[1]]
+
+
+def test_guardrails_preserve_llm_order(
+    service, gateway, understanding, candidates
+):
+    understanding.attributes = [
+        QueryAttribute(
+            name="connectivity",
+            value="wireless",
+            constraint="hard",
+        )
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidates[2].product_id,
+                candidates[0].product_id,
+                candidates[1].product_id,
+            ]
+        )
+    )
+
+    assert service.expand(
+        understanding, candidates
+    ) == [candidates[2], candidates[1]]
+
+
+def test_guardrails_do_not_replace_rejected_products(
+    service, gateway, understanding, candidates
+):
+    understanding.attributes = [
+        QueryAttribute(
+            name="connectivity",
+            value="wireless",
+            constraint="hard",
+        )
+    ]
+
+    gateway.generate_structured.return_value = (
+        ExpansionSelection(
+            selected_product_ids=[
+                candidates[0].product_id,
+                candidates[1].product_id,
+            ]
+        )
+    )
+
+    result = service.expand(
+        understanding, candidates
+    )
+
+    assert result == [candidates[1]]
+    assert candidates[2] not in result
+
+    gateway.generate_structured.assert_called_once()

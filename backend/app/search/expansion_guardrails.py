@@ -1,3 +1,4 @@
+
 import re
 
 from backend.app.models.query_plan import ExpansionCandidate
@@ -136,7 +137,12 @@ class ExpansionGuardrails:
         # Reject accessories that cannot supply power independently
         if self.contains_any(
             title,
-            ("power bank cable", "power bank case", "organizer bag"),
+            (
+                "power bank cable",
+                "power bank charging cable",
+                "power bank case",
+                "organizer bag",
+            ),
         ):
             return True
 
@@ -146,7 +152,12 @@ class ExpansionGuardrails:
 
         accessory = self.contains_any(
             title,
-            ("cable", "wall charger", "travel adapter", "power adapter"),
+            (
+                "cable",
+                "wall charger",
+                "travel adapter",
+                "power adapter",
+            ),
         )
 
         return accessory and not power_bank

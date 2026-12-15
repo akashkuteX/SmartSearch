@@ -15,6 +15,10 @@ from backend.app.models.query_understanding import (
     QueryUnderstanding,
 )
 
+from backend.app.search.expansion_guardrails import (
+    ExpansionGuardrails,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +27,7 @@ class QueryExpansionService:
 
     def __init__(self, gateway: LLMGateway):
         self.gateway = gateway
+        self.guardrails = ExpansionGuardrails()
 
     def expand(
         self,
@@ -75,7 +80,24 @@ class QueryExpansionService:
             return []
 
         # Preserve LLM selection order
-        return [
+        selected = [
             candidate_map[product_id].model_copy(deep=True)
             for product_id in selection.selected_product_ids
         ]
+
+        # Remove candidates with detected contradictions
+        validated = self.guardrails.validate(
+            understanding,
+            selected,
+        )
+
+        # Record rejected candidate count
+        rejected_count = len(selected) - len(validated)
+
+        if rejected_count:
+            logger.info(
+                "Expansion guardrails rejected %d candidates",
+                rejected_count,
+            )
+
+        return validated
