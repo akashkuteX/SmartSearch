@@ -1,3 +1,5 @@
+
+import logging
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
@@ -14,11 +16,15 @@ from backend.app.api.dependencies import (
     get_keyword_service,
     get_semantic_service,
     get_hybrid_service,
+    get_query_understanding_service,
+    get_query_planning_service,
+)
+from backend.app.models.enriched_search import (
+    EnrichedSearchResponse,
 )
 from backend.app.models.search import (
     SearchFilters,
     SearchRequest,
-    SearchResponse,
 )
 from backend.app.search.keyword_service import (
     KeywordSearchService,
@@ -32,13 +38,15 @@ from backend.app.search.hybrid_service import (
 from backend.app.search.parallel_retriever import (
     RetrievalError,
 )
-
-from backend.app.api.dependencies import (
-    get_query_understanding_service,
-)
 from backend.app.search.query_understanding_service import (
     QueryUnderstandingService,
 )
+from backend.app.search.query_planning_service import (
+    QueryPlanningService,
+)
+
+
+logger = logging.getLogger(__name__)
 
 
 router = APIRouter(
@@ -49,7 +57,7 @@ router = APIRouter(
 
 @router.get(
     "/search",
-    response_model=SearchResponse,
+    response_model=EnrichedSearchResponse,
 )
 def search_products(
     q: str = Query(default="", max_length=300),
@@ -85,8 +93,12 @@ def search_products(
     enrich: bool = False,
     understanding_service: QueryUnderstandingService = Depends(
         get_query_understanding_service
-),
-):
+    ),
+    planning_service: QueryPlanningService = Depends(
+        get_query_planning_service
+    ),
+) -> EnrichedSearchResponse:
+
     try:
         # Validate cross-field constraints
         request = SearchRequest(
@@ -116,7 +128,6 @@ def search_products(
         ) from error
 
     try:
-        # Route hybrid search requests
         # Execute requested retrieval strategy
         if mode == "hybrid" and request.query.strip():
             response = hybrid_service.search(request)
@@ -127,17 +138,37 @@ def search_products(
         else:
             response = service.search(request)
 
-        # Attach optional query interpretation
+        # Convert baseline response to enriched response
+        result = EnrichedSearchResponse.model_validate(
+            response.model_dump()
+        )
+
+        # Run optional query enrichment
         if enrich and request.query.strip():
-            interpretation = understanding_service.understand(
-                request.query
-            )
 
-            response = response.model_copy(
-                update={"query_understanding": interpretation}
-            )
+            try:
+                # Understand the original user query
+                interpretation = understanding_service.understand(
+                    request.query
+                )
 
-        return response
+                result.query_understanding = interpretation
+
+                # Build the validated execution plan
+                result.execution_plan = planning_service.plan(
+                    request=request,
+                    understanding=interpretation,
+                    strategy=response.mode,
+                )
+
+            except Exception as error:
+                # Preserve baseline results if enrichment fails
+                logger.warning(
+                    "Query enrichment failed: %s",
+                    type(error).__name__,
+                )
+
+        return result
 
     except RetrievalError as error:
         raise HTTPException(

@@ -1,4 +1,15 @@
 from fastapi import Request
+from fastapi import Depends
+
+from backend.app.search.expansion_candidate_retriever import (
+    ExpansionCandidateRetriever,
+)
+from backend.app.search.query_expansion_service import (
+    QueryExpansionService,
+)
+from backend.app.search.query_planning_service import (
+    QueryPlanningService,
+)
 
 from backend.app.search.keyword_service import (
     KeywordSearchService,
@@ -26,6 +37,7 @@ from backend.app.llm.ollama_provider import OllamaProvider
 from backend.app.search.query_understanding_service import (
     QueryUnderstandingService,
 )
+
 
 
 # Build query understanding dependency
@@ -81,3 +93,28 @@ def get_keyword_service(
     repository = SearchRepository(client)
 
     return KeywordSearchService(repository)
+
+def get_query_planning_service(
+    semantic_service: SemanticSearchService = Depends(
+        get_semantic_service
+    ),
+) -> QueryPlanningService:
+
+    provider = OllamaProvider(
+        host=settings.ollama_host,
+        model=settings.ollama_model,
+        timeout=settings.ollama_timeout,
+    )
+
+    gateway = LLMGateway(provider)
+
+    candidate_retriever = ExpansionCandidateRetriever(
+        semantic_service
+    )
+
+    expansion_service = QueryExpansionService(gateway)
+
+    return QueryPlanningService(
+        candidate_retriever=candidate_retriever,
+        expansion_service=expansion_service,
+    )

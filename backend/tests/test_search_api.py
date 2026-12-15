@@ -32,6 +32,10 @@ from backend.app.search.parallel_retriever import (
 from backend.app.search.query_understanding_service import (
     QueryUnderstandingService,
 )
+from backend.app.api.dependencies import (
+    get_query_planning_service,
+)
+from backend.app.search.query_plan_builder import QueryPlanBuilder
 
 
 # Standard search API fixture
@@ -57,6 +61,13 @@ def api():
         get_hybrid_service: lambda: Mock(),
         get_query_understanding_service: lambda: Mock(),
     })
+
+    planning_service = Mock()
+    planning_service.plan.return_value = None
+
+    app.dependency_overrides[
+        get_query_planning_service
+    ] = lambda: planning_service
 
     client = TestClient(app)
 
@@ -135,7 +146,14 @@ def enriched_api():
         get_query_understanding_service: lambda: understanding,
     })
 
+    planning_service = Mock()
+    planning_service.plan.return_value = None
+
+    app.dependency_overrides[
+        get_query_planning_service
+    ] = lambda: planning_service
     client = TestClient(app)
+
 
     try:
         yield client, services, gateway
@@ -513,3 +531,210 @@ def test_invalid_enriched_request(enriched_api):
 
     gateway.generate_structured.assert_not_called()
     services["keyword"].search.assert_not_called()
+
+
+@pytest.fixture
+def planning_api(enriched_api):
+    client, services, gateway = enriched_api
+
+    planning_service = Mock()
+
+    # Use the real deterministic plan builder
+    planning_service.plan.side_effect = (
+        QueryPlanBuilder().build
+    )
+
+    app.dependency_overrides[
+        get_query_planning_service
+    ] = lambda: planning_service
+
+    return client, services, gateway, planning_service
+
+
+def test_execution_plan_returned(planning_api):
+    client, services, gateway, planner = planning_api
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": "headphones under 2000 rupees",
+            "mode": "hybrid",
+            "enrich": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+    plan = data["execution_plan"]
+
+    assert plan is not None
+    assert plan["original_query"] == (
+        "headphones under 2000 rupees"
+    )
+    assert plan["search_query"] == (
+        "headphones under 2000 rupees"
+    )
+    assert plan["strategy"] == "hybrid"
+    assert plan["intent"] == "product_search"
+    assert plan["alternatives"] == []
+    assert data["query_understanding"] is not None
+
+    planner.plan.assert_called_once()
+
+
+def test_default_search_skips_planning(planning_api):
+    client, services, gateway, planner = planning_api
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": "headphones",
+            "mode": "hybrid",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["execution_plan"] is None
+
+    planner.plan.assert_not_called()
+    gateway.generate_structured.assert_not_called()
+
+
+def test_planning_failure_preserves_results(planning_api):
+    client, services, gateway, planner = planning_api
+
+    planner.plan.side_effect = RuntimeError(
+        "Planning unavailable"
+    )
+
+    params = {
+        "q": "headphones under 2000 rupees",
+        "mode": "hybrid",
+    }
+
+    baseline = client.get(
+        "/v1/search",
+        params=params,
+    ).json()
+
+    response = client.get(
+        "/v1/search",
+        params={**params, "enrich": True},
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["execution_plan"] is None
+    assert data["query_understanding"] is not None
+    assert data["results"] == baseline["results"]
+    assert data["total"] == baseline["total"]
+    assert data["mode"] == baseline["mode"]
+    assert data["degraded"] == baseline["degraded"]
+
+    planner.plan.assert_called_once()
+
+
+def test_planning_preserves_explicit_filters(planning_api):
+    client, services, gateway, planner = planning_api
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": "headphones under 2000 rupees",
+            "mode": "hybrid",
+            "enrich": True,
+            "max_price": 1000,
+            "in_stock": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["execution_plan"]
+
+    assert plan is not None
+    assert plan["filters"]["max_price"] == "1000"
+    assert plan["filters"]["in_stock"] is True
+    assert plan["extracted_filters"]["max_price"] == "2000"
+
+    request = planner.plan.call_args.kwargs["request"]
+
+    assert request.filters.max_price == 1000
+    assert request.filters.in_stock is True
+
+
+@pytest.mark.parametrize("query", ["", "   "])
+def test_empty_query_skips_planning(planning_api, query):
+    client, services, gateway, planner = planning_api
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": query,
+            "enrich": True,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["execution_plan"] is None
+
+    planner.plan.assert_not_called()
+    gateway.generate_structured.assert_not_called()
+
+
+def test_understanding_failure_skips_planning(planning_api):
+    client, services, gateway, planner = planning_api
+
+    gateway.generate_structured.side_effect = RuntimeError(
+        "Unexpected understanding failure"
+    )
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": "headphones",
+            "mode": "hybrid",
+            "enrich": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 1
+    assert data["query_understanding"] is None
+    assert data["execution_plan"] is None
+
+    planner.plan.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["keyword", "semantic", "hybrid"],
+)
+def test_planning_preserves_strategy(planning_api, mode):
+    client, services, gateway, planner = planning_api
+
+    response = client.get(
+        "/v1/search",
+        params={
+            "q": "headphones under 2000 rupees",
+            "mode": mode,
+            "enrich": True,
+        },
+    )
+
+    assert response.status_code == 200
+
+    plan = response.json()["execution_plan"]
+
+    assert plan is not None
+    assert plan["strategy"] == mode
+
+    assert planner.plan.call_args.kwargs["strategy"] == mode
+
+    services[mode].search.assert_called_once()
