@@ -45,6 +45,10 @@ from backend.app.search.query_planning_service import (
     QueryPlanningService,
 )
 
+from backend.app.api.dependencies import get_cache_manager
+from backend.app.cache.cache_manager import CacheManager
+from backend.app.models.cache import CacheTier
+
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +101,9 @@ def search_products(
     planning_service: QueryPlanningService = Depends(
         get_query_planning_service
     ),
+    cache_manager: CacheManager | None = Depends(
+        get_cache_manager
+    ),
 ) -> EnrichedSearchResponse:
 
     try:
@@ -146,27 +153,85 @@ def search_products(
         # Run optional query enrichment
         if enrich and request.query.strip():
 
-            try:
-                # Understand the original user query
-                interpretation = understanding_service.understand(
-                    request.query
+            cached = None
+
+            # Check cache before invoking the LLM
+            if (
+                cache_manager is not None
+                and cache_manager.enabled
+                and not response.degraded
+            ):
+                result.cache_tier = CacheTier.MISS
+
+                try:
+                    cached = cache_manager.get(
+                        request,
+                        strategy=response.mode,
+                    )
+
+                except Exception as error:
+                    logger.warning(
+                        "Cache lookup failed: %s",
+                        type(error).__name__,
+                    )
+
+            if (
+                cached is not None
+                and cached.hit
+                and cached.entry is not None
+            ):
+                result.query_understanding = (
+                    cached.entry.understanding
                 )
 
-                result.query_understanding = interpretation
-
-                # Build the validated execution plan
-                result.execution_plan = planning_service.plan(
-                    request=request,
-                    understanding=interpretation,
-                    strategy=response.mode,
+                result.execution_plan = (
+                    cached.entry.execution_plan
                 )
 
-            except Exception as error:
-                # Preserve baseline results if enrichment fails
-                logger.warning(
-                    "Query enrichment failed: %s",
-                    type(error).__name__,
-                )
+                result.cache_tier = cached.tier
+                result.cache_similarity = cached.similarity
+
+            else:
+                try:
+                    # Generate enrichment on cache miss
+                    interpretation = understanding_service.understand(
+                        request.query
+                    )
+
+                    result.query_understanding = interpretation
+
+                    result.execution_plan = planning_service.plan(
+                        request=request,
+                        understanding=interpretation,
+                        strategy=response.mode,
+                    )
+
+                    # Store successfully generated enrichment
+                    if (
+                        cache_manager is not None
+                        and cache_manager.enabled
+                        and result.execution_plan is not None
+                        and not response.degraded
+                    ):
+                        try:
+                            cache_manager.set(
+                                request=request,
+                                understanding=interpretation,
+                                plan=result.execution_plan,
+                                strategy=response.mode,
+                            )
+
+                        except Exception as error:
+                            logger.warning(
+                                "Cache write failed: %s",
+                                type(error).__name__,
+                            )
+
+                except Exception as error:
+                    logger.warning(
+                        "Query enrichment failed: %s",
+                        type(error).__name__,
+                    )
 
         return result
 

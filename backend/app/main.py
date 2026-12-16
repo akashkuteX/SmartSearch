@@ -19,6 +19,26 @@ from backend.app.embeddings.embedding_service import (
 )
 from concurrent.futures import ThreadPoolExecutor
 
+import logging
+
+from contextlib import ExitStack
+
+from backend.app.core.config import settings
+from backend.app.cache.l1_cache import L1Cache
+from backend.app.cache.l2_cache import L2Cache
+from backend.app.cache.redis_client import create_redis_client
+from backend.app.cache.semantic_cache import SemanticCache
+from backend.app.cache.semantic_cache_client import (
+    create_semantic_cache_client,
+)
+from backend.app.cache.cache_manager import CacheManager
+from backend.app.storage.semantic_cache_index import (
+    create_semantic_cache_index,
+)
+
+
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -26,9 +46,11 @@ async def lifespan(app: FastAPI):
     open_pool()
 
     try:
-        app.state.search_client = create_search_client()
+        with ExitStack() as resources:
 
-        try:
+            app.state.search_client = create_search_client()
+            resources.callback(app.state.search_client.close)
+
             app.state.embedder = await run_in_threadpool(
                 EmbeddingService
             )
@@ -39,6 +61,64 @@ async def lifespan(app: FastAPI):
             )
 
             try:
+                app.state.cache_manager = None
+
+                if settings.cache_enabled:
+                    try:
+                        redis_client = create_redis_client()
+                        resources.callback(redis_client.close)
+
+                        semantic_client = create_semantic_cache_client()
+                        resources.callback(semantic_client.close)
+
+                        # Initialize the semantic cache index
+                        try:
+                            await run_in_threadpool(
+                                create_semantic_cache_index,
+                                semantic_client,
+                            )
+
+                        except Exception as error:
+                            logger.warning(
+                                "Cache index initialization failed: %s",
+                                type(error).__name__,
+                            )
+
+                        l1 = L1Cache(
+                            maxsize=settings.cache_l1_maxsize,
+                            ttl=settings.cache_l1_ttl,
+                            version=settings.cache_version,
+                        )
+
+                        l2 = L2Cache(
+                            client=redis_client,
+                            ttl=settings.cache_l2_ttl,
+                            version=settings.cache_version,
+                        )
+
+                        semantic = SemanticCache(
+                            client=semantic_client,
+                            embedder=app.state.embedder,
+                            index_name=settings.cache_semantic_index,
+                            threshold=settings.cache_similarity_threshold,
+                            version=settings.cache_version,
+                        )
+
+                        app.state.cache_manager = CacheManager(
+                            l1=l1,
+                            l2=l2,
+                            semantic=semantic,
+                            enabled=settings.cache_enabled,
+                            version=settings.cache_version,
+                            ttl=settings.cache_semantic_ttl,
+                        )
+
+                    except Exception as error:
+                        logger.warning(
+                            "Cache initialization failed: %s",
+                            type(error).__name__,
+                        )
+
                 yield
 
             finally:
@@ -47,12 +127,8 @@ async def lifespan(app: FastAPI):
                     wait=True,
                 )
 
-        finally:
-            app.state.search_client.close()
-
     finally:
         close_pool()
-
 app = FastAPI(
     title="SmartSearch",
     description="AI-powered e-commerce search engine",

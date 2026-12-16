@@ -38,7 +38,18 @@ from backend.app.search.query_understanding_service import (
     QueryUnderstandingService,
 )
 
+from backend.app.cache.cache_manager import CacheManager
 
+
+def get_cache_manager(
+    request: Request,
+) -> CacheManager | None:
+
+    return getattr(
+        request.app.state,
+        "cache_manager",
+        None,
+    )
 
 # Build query understanding dependency
 def get_query_understanding_service() -> QueryUnderstandingService:
