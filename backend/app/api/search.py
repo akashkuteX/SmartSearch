@@ -18,6 +18,7 @@ from backend.app.api.dependencies import (
     get_hybrid_service,
     get_query_understanding_service,
     get_query_planning_service,
+    get_cache_manager,
 )
 from backend.app.models.enriched_search import (
     EnrichedSearchResponse,
@@ -44,8 +45,6 @@ from backend.app.search.query_understanding_service import (
 from backend.app.search.query_planning_service import (
     QueryPlanningService,
 )
-
-from backend.app.api.dependencies import get_cache_manager
 from backend.app.cache.cache_manager import CacheManager
 from backend.app.models.cache import CacheTier
 
@@ -169,12 +168,10 @@ def search_products(
                         strategy=response.mode,
                     )
 
-                except Exception as error:
-                    logger.warning(
-                        "Cache lookup failed: %s",
-                        type(error).__name__,
-                    )
+                except Exception:
+                    logger.exception("Cache lookup failed")
 
+            # Reuse cached enrichment
             if (
                 cached is not None
                 and cached.hit
@@ -214,18 +211,15 @@ def search_products(
                         and not response.degraded
                     ):
                         try:
-                            cache_manager.set(
+                            cache_manager.store(
                                 request=request,
                                 understanding=interpretation,
-                                plan=result.execution_plan,
+                                execution_plan=result.execution_plan,
                                 strategy=response.mode,
                             )
 
-                        except Exception as error:
-                            logger.warning(
-                                "Cache write failed: %s",
-                                type(error).__name__,
-                            )
+                        except Exception:
+                            logger.exception("Cache write failed")
 
                 except Exception as error:
                     logger.warning(

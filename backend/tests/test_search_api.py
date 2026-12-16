@@ -36,6 +36,7 @@ from backend.app.api.dependencies import (
     get_query_planning_service,
 )
 from backend.app.search.query_plan_builder import QueryPlanBuilder
+from backend.app.api.dependencies import get_cache_manager
 
 
 # Standard search API fixture
@@ -68,6 +69,7 @@ def api():
     app.dependency_overrides[
         get_query_planning_service
     ] = lambda: planning_service
+    app.dependency_overrides[get_cache_manager] = lambda: None
 
     client = TestClient(app)
 
@@ -152,6 +154,10 @@ def enriched_api():
     app.dependency_overrides[
         get_query_planning_service
     ] = lambda: planning_service
+
+    # Disable caching for enrichment and planning tests
+    app.dependency_overrides[get_cache_manager] = lambda: None
+
     client = TestClient(app)
 
 
