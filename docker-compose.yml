@@ -59,6 +59,31 @@ services:
       timeout: 5s
       retries: 10
       start_period: 60s
+  
+  redis:
+    image: redis:7.4-alpine
+    container_name: smartsearch-redis
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:6381:6379"
+
+    command:
+      - redis-server
+      - --maxmemory
+      - 128mb
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   postgres_data:
