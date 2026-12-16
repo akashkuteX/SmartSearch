@@ -1,4 +1,6 @@
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Self
 
 
 class Settings(BaseSettings):
@@ -18,10 +20,47 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen3:1.7b"
     ollama_timeout: float = 30.0
 
+    # Cache configuration
+    cache_enabled: bool = True
+    cache_version: str = Field(default="v1", min_length=1)
+
+    # L1 in-memory cache
+    cache_l1_maxsize: int = Field(default=1000, gt=0)
+    cache_l1_ttl: int = Field(default=300, gt=0)
+
+    # L2 distributed cache
+    cache_l2_ttl: int = Field(default=3600, gt=0)
+    redis_url: str = "redis://127.0.0.1:6381/0"
+    redis_timeout: float = Field(default=0.5, gt=0)
+
+    # Semantic cache
+    cache_semantic_ttl: int = Field(default=86400, gt=0)
+    cache_similarity_threshold: float = Field(
+        default=0.90,
+        ge=0,
+        le=1,
+    )
+    cache_semantic_index: str = "smartsearch-query-cache-v1"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def validate_cache_settings(self) -> Self:
+        # Reject blank cache versions
+        if not self.cache_version.strip():
+            raise ValueError("Cache version cannot be blank")
+
+        # Validate cache tier lifetimes
+        if self.cache_l1_ttl > self.cache_l2_ttl:
+            raise ValueError("L1 TTL cannot exceed L2 TTL")
+
+        if self.cache_l2_ttl > self.cache_semantic_ttl:
+            raise ValueError("L2 TTL cannot exceed semantic TTL")
+
+        return self
 
 
 settings = Settings()

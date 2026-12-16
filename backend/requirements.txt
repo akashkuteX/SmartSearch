@@ -4,3 +4,5 @@ pydantic-settings
 psycopg[binary,pool]
 opensearch-py
 sentence-transformers
+cachetools==8.0.5
+redis==8.2.1
