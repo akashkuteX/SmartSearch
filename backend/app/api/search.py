@@ -1,6 +1,6 @@
-
 import logging
 from decimal import Decimal
+from time import perf_counter
 from typing import Literal
 from uuid import UUID
 
@@ -19,6 +19,7 @@ from backend.app.api.dependencies import (
     get_query_understanding_service,
     get_query_planning_service,
     get_cache_manager,
+    get_event_producer,
 )
 from backend.app.models.enriched_search import (
     EnrichedSearchResponse,
@@ -47,6 +48,8 @@ from backend.app.search.query_planning_service import (
 )
 from backend.app.cache.cache_manager import CacheManager
 from backend.app.models.cache import CacheTier
+from backend.app.events.producer import SearchEventProducer
+from backend.app.events.collector import collect_search_event
 
 
 logger = logging.getLogger(__name__)
@@ -103,7 +106,13 @@ def search_products(
     cache_manager: CacheManager | None = Depends(
         get_cache_manager
     ),
+    event_producer: SearchEventProducer | None = Depends(
+        get_event_producer
+    ),
 ) -> EnrichedSearchResponse:
+
+    # Start request latency measurement
+    started_at = perf_counter()
 
     try:
         # Validate cross-field constraints
@@ -226,6 +235,18 @@ def search_products(
                         "Query enrichment failed: %s",
                         type(error).__name__,
                     )
+
+        # Calculate search processing latency
+        latency_ms = (perf_counter() - started_at) * 1000
+
+        # Publish search analytics asynchronously
+        collect_search_event(
+            producer=event_producer,
+            request=request,
+            response=result,
+            enriched=enrich,
+            latency_ms=latency_ms,
+        )
 
         return result
 

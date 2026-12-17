@@ -39,7 +39,16 @@ from backend.app.search.query_understanding_service import (
 )
 
 from backend.app.cache.cache_manager import CacheManager
+from backend.app.events.producer import SearchEventProducer
 
+def get_event_producer(
+    request: Request,
+) -> SearchEventProducer | None:
+    return getattr(
+        request.app.state,
+        "event_producer",
+        None,
+    )
 
 def get_cache_manager(
     request: Request,

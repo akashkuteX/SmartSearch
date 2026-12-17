@@ -1,4 +1,6 @@
-from contextlib import asynccontextmanager
+import logging
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import asynccontextmanager, ExitStack
 
 from fastapi import FastAPI, HTTPException
 from starlette.concurrency import run_in_threadpool
@@ -8,21 +10,13 @@ from backend.app.storage.database import (
     close_pool,
     check_database,
 )
-
 from backend.app.storage.search_client import (
     create_search_client,
 )
-
 from backend.app.api.search import router as search_router
 from backend.app.embeddings.embedding_service import (
     EmbeddingService,
 )
-from concurrent.futures import ThreadPoolExecutor
-
-import logging
-
-from contextlib import ExitStack
-
 from backend.app.core.config import settings
 from backend.app.cache.l1_cache import L1Cache
 from backend.app.cache.l2_cache import L2Cache
@@ -35,6 +29,7 @@ from backend.app.cache.cache_manager import CacheManager
 from backend.app.storage.semantic_cache_index import (
     create_semantic_cache_index,
 )
+from backend.app.events.producer import SearchEventProducer
 
 
 logger = logging.getLogger(__name__)
@@ -61,6 +56,7 @@ async def lifespan(app: FastAPI):
             )
 
             try:
+                # Initialize cache manager
                 app.state.cache_manager = None
 
                 if settings.cache_enabled:
@@ -119,9 +115,31 @@ async def lifespan(app: FastAPI):
                             type(error).__name__,
                         )
 
+                # Initialize Kafka independently of caching
+                app.state.event_producer = None
+
+                if settings.kafka_enabled:
+                    try:
+                        producer = SearchEventProducer(
+                            bootstrap_servers=settings.kafka_bootstrap_servers,
+                            topic=settings.kafka_search_topic,
+                        )
+
+                        resources.callback(producer.close)
+
+                        app.state.event_producer = producer
+
+                        logger.info("Kafka producer initialized")
+
+                    except Exception:
+                        logger.exception(
+                            "Kafka producer initialization failed"
+                        )
+
                 yield
 
             finally:
+                # Wait for search tasks to finish
                 await run_in_threadpool(
                     app.state.search_executor.shutdown,
                     wait=True,
@@ -129,6 +147,8 @@ async def lifespan(app: FastAPI):
 
     finally:
         close_pool()
+
+
 app = FastAPI(
     title="SmartSearch",
     description="AI-powered e-commerce search engine",

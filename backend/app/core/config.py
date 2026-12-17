@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6381/0"
     redis_timeout: float = Field(default=0.5, gt=0)
 
+    # Kafka configuration
+    kafka_enabled: bool = True
+    kafka_bootstrap_servers: str = "127.0.0.1:9092"
+    kafka_search_topic: str = "search.events"
+
     # Semantic cache
     cache_semantic_ttl: int = Field(default=86400, gt=0)
     cache_similarity_threshold: float = Field(
