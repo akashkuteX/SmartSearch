@@ -33,6 +33,10 @@ from backend.app.cache.cache_manager import CacheManager
 from backend.app.offline.background_enrichment_worker import (
     BackgroundEnrichmentWorker,
 )
+from backend.app.offline.hot_query_manifest import (
+    HotQueryManifest,
+)
+
 
 
 logging.basicConfig(
@@ -131,6 +135,16 @@ def run(hours: int, limit: int, min_frequency: int):
             )
 
             summary = worker.run(queries)
+            # Publish the latest L1 warming candidates
+            warming_plan = worker.warming_policy.build(queries)
+
+            manifest = HotQueryManifest()
+            manifest.save(warming_plan.l1)
+
+            logger.info(
+                "Published %s L1 warming candidates",
+                len(warming_plan.l1),
+            )
 
             elapsed = perf_counter() - started_at
 

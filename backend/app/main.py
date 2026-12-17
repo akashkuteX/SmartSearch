@@ -30,6 +30,7 @@ from backend.app.storage.semantic_cache_index import (
     create_semantic_cache_index,
 )
 from backend.app.events.producer import SearchEventProducer
+from backend.app.cache.l1_preloader import L1Preloader
 
 
 logger = logging.getLogger(__name__)
@@ -109,11 +110,32 @@ async def lifespan(app: FastAPI):
                             ttl=settings.cache_semantic_ttl,
                         )
 
+                        logger.info("Cache manager initialized")
+
                     except Exception as error:
                         logger.warning(
                             "Cache initialization failed: %s",
                             type(error).__name__,
                         )
+
+                # Warm L1 after successful cache initialization
+                if app.state.cache_manager is not None:
+                    try:
+                        preloader = L1Preloader(
+                            app.state.cache_manager
+                        )
+
+                        loaded = await run_in_threadpool(
+                            preloader.preload
+                        )
+
+                        logger.info(
+                            "Preloaded %s L1 cache entries",
+                            loaded,
+                        )
+
+                    except Exception:
+                        logger.exception("L1 preloading failed")
 
                 # Initialize Kafka independently of caching
                 app.state.event_producer = None

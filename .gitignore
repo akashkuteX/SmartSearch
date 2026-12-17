@@ -37,3 +37,6 @@ Thumbs.db
 
 # Personal learning notes
 /notes/
+
+# Generated hot-query manifest
+data/hot_queries.json
