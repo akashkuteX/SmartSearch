@@ -4,7 +4,6 @@ from datetime import datetime, timedelta, timezone
 
 from backend.app.cache.key_builder import CacheKeyBuilder
 from backend.app.cache.constraint_signature import ConstraintSignature
-from backend.app.core.config import settings
 from backend.app.models.cache import (
     CachedEnrichment,
     CacheLookupResult,
@@ -99,7 +98,12 @@ class CacheManager:
             == self.key_builder.normalize_query(request.query)
         )
 
-    def get(self, request, strategy="hybrid"):
+    def get(
+        self,
+        request,
+        strategy="hybrid",
+        promote: bool = True,
+    ):
         if not self.enabled or not request.query.strip():
             return self.miss()
 
@@ -122,7 +126,7 @@ class CacheManager:
             if self.valid(entry, request, strategy):
                 entry = self.rebind(entry, request)
 
-                if self.l1 is not None:
+                if promote and self.l1 is not None:
                     self.safe_call(self.l1.set, key, entry)
 
                 return CacheLookupResult(
@@ -147,10 +151,10 @@ class CacheManager:
                 ):
                     entry = self.rebind(result.entry, request)
 
-                    if self.l1 is not None:
+                    if promote and self.l1 is not None:
                         self.safe_call(self.l1.set, key, entry)
 
-                    if self.l2 is not None:
+                    if promote and self.l2 is not None:
                         self.safe_call(self.l2.set, key, entry)
 
                     return CacheLookupResult(
@@ -167,11 +171,24 @@ class CacheManager:
         understanding,
         execution_plan,
         strategy="hybrid",
+        tiers: set[CacheTier] | None = None,
     ):
         if not self.enabled or not request.query.strip():
             return False
 
         if understanding is None or execution_plan is None:
+            return False
+
+        # Preserve existing behavior by default
+        if tiers is None:
+            tiers = {
+                CacheTier.L1,
+                CacheTier.L2,
+                CacheTier.SEMANTIC,
+            }
+
+        # Skip writes when no tiers are selected
+        if not tiers:
             return False
 
         # Avoid caching unknown-intent fallbacks
@@ -197,16 +214,21 @@ class CacheManager:
         key = self.key_builder.build(request, strategy)
         stored = False
 
-        # Populate independent cache tiers
-        if self.l1 is not None:
+        # Populate selected L1 cache
+        if self.l1 is not None and CacheTier.L1 in tiers:
             result = self.safe_call(self.l1.set, key, entry)
             stored = bool(result) or stored
 
-        if self.l2 is not None:
+        # Populate selected L2 cache
+        if self.l2 is not None and CacheTier.L2 in tiers:
             result = self.safe_call(self.l2.set, key, entry)
             stored = bool(result) or stored
 
-        if self.semantic is not None:
+        # Populate selected semantic cache
+        if (
+            self.semantic is not None
+            and CacheTier.SEMANTIC in tiers
+        ):
             result = self.safe_call(
                 self.semantic.set,
                 request,
