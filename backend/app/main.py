@@ -1,4 +1,6 @@
+import asyncio
 import logging
+
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, ExitStack
 
@@ -31,6 +33,7 @@ from backend.app.storage.semantic_cache_index import (
 )
 from backend.app.events.producer import SearchEventProducer
 from backend.app.cache.l1_preloader import L1Preloader
+from backend.app.cache.refresh_service import CacheRefreshService
 
 
 logger = logging.getLogger(__name__)
@@ -56,6 +59,9 @@ async def lifespan(app: FastAPI):
                 thread_name_prefix="search",
             )
 
+            refresh_service = None
+            refresh_task = None
+
             try:
                 # Initialize cache manager
                 app.state.cache_manager = None
@@ -68,7 +74,7 @@ async def lifespan(app: FastAPI):
                         semantic_client = create_semantic_cache_client()
                         resources.callback(semantic_client.close)
 
-                        # Initialize the semantic cache index
+                        # Initialize semantic cache index
                         try:
                             await run_in_threadpool(
                                 create_semantic_cache_index,
@@ -118,13 +124,15 @@ async def lifespan(app: FastAPI):
                             type(error).__name__,
                         )
 
-                # Warm L1 after successful cache initialization
+                # Initialize L1 preloader
                 if app.state.cache_manager is not None:
-                    try:
-                        preloader = L1Preloader(
-                            app.state.cache_manager
-                        )
 
+                    preloader = L1Preloader(
+                        app.state.cache_manager
+                    )
+
+                    # Warm L1 before accepting requests
+                    try:
                         loaded = await run_in_threadpool(
                             preloader.preload
                         )
@@ -135,7 +143,31 @@ async def lifespan(app: FastAPI):
                         )
 
                     except Exception:
-                        logger.exception("L1 preloading failed")
+                        logger.exception(
+                            "L1 preloading failed"
+                        )
+
+                    # Start periodic L1 refresh
+                    try:
+                        refresh_service = CacheRefreshService(
+                            preloader=preloader,
+                            interval=settings.cache_refresh_interval,
+                        )
+
+                        refresh_task = asyncio.create_task(
+                            refresh_service.run(),
+                            name="cache-refresh",
+                        )
+
+                        logger.info(
+                            "Cache refresh interval: %s seconds",
+                            settings.cache_refresh_interval,
+                        )
+
+                    except Exception:
+                        logger.exception(
+                            "Cache refresh initialization failed"
+                        )
 
                 # Initialize Kafka independently of caching
                 app.state.event_producer = None
@@ -161,11 +193,27 @@ async def lifespan(app: FastAPI):
                 yield
 
             finally:
-                # Wait for search tasks to finish
-                await run_in_threadpool(
-                    app.state.search_executor.shutdown,
-                    wait=True,
-                )
+                try:
+                    # Signal cache refresh to stop
+                    if refresh_service is not None:
+                        refresh_service.stop()
+
+                    # Wait for refresh operations to finish
+                    if refresh_task is not None:
+                        try:
+                            await refresh_task
+
+                        except Exception:
+                            logger.exception(
+                                "Cache refresh shutdown failed"
+                            )
+
+                finally:
+                    # Wait for search tasks to finish
+                    await run_in_threadpool(
+                        app.state.search_executor.shutdown,
+                        wait=True,
+                    )
 
     finally:
         close_pool()

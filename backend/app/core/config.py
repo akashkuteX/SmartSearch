@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     cache_l2_ttl: int = Field(default=3600, gt=0)
     redis_url: str = "redis://127.0.0.1:6381/0"
     redis_timeout: float = Field(default=0.5, gt=0)
+    cache_refresh_interval: int = 300
 
     # Kafka configuration
     kafka_enabled: bool = True
