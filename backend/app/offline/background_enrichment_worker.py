@@ -3,7 +3,9 @@ from time import perf_counter
 
 from backend.app.models.analytics import HotQuery
 from backend.app.models.search import SearchRequest
+from backend.app.models.cache import CacheTier
 from backend.app.models.query_understanding import QueryIntent
+from backend.app.offline.warming_policy import CacheWarmingPolicy
 
 
 logger = logging.getLogger(__name__)
@@ -16,20 +18,34 @@ class BackgroundEnrichmentWorker:
         understanding_service,
         planning_service,
         cache_manager,
+        warming_policy=None,
     ):
         self.understanding_service = understanding_service
         self.planning_service = planning_service
         self.cache_manager = cache_manager
+        self.warming_policy = (
+            warming_policy or CacheWarmingPolicy()
+        )
 
-    def enrich(self, hot_query: HotQuery) -> str:
+    def enrich(
+        self,
+        hot_query: HotQuery,
+        tiers: set[CacheTier] | None = None,
+    ) -> str:
 
         started_at = perf_counter()
 
+        if tiers is None:
+            tiers = {
+                CacheTier.L2,
+                CacheTier.SEMANTIC,
+            }
+
         logger.info(
-            "Processing query: %s | frequency=%s | strategy=%s",
-            hot_query.query,
+            "Processing key=%s | frequency=%s | tiers=%s",
+            hot_query.query_key,
             hot_query.frequency,
-            hot_query.strategy,
+            sorted(tier.value for tier in tiers),
         )
 
         try:
@@ -38,71 +54,126 @@ class BackgroundEnrichmentWorker:
                 filters=hot_query.filters,
             )
 
-            # Avoid unnecessary LLM calls
+            # Disable automatic cache promotion
             cached = self.cache_manager.get(
                 request=request,
                 strategy=hot_query.strategy,
+                promote=False,
             )
 
             if cached.hit:
+
+                # Populate missing target tiers
+                remaining = tiers - {cached.tier}
+
+                if not remaining:
+                    return "cached"
+
+                entry = cached.entry
+                key = self.cache_manager.key_builder.build(
+                    request,
+                    hot_query.strategy,
+                )
+
+                # Preserve the original entry expiry
+                if CacheTier.L2 in remaining:
+                    l2 = self.cache_manager.l2
+
+                    if l2 is None:
+                        return "failed"
+
+                    existing = self.cache_manager.safe_call(
+                        l2.get,
+                        key,
+                    )
+
+                    if not self.cache_manager.valid(
+                        existing,
+                        request,
+                        hot_query.strategy,
+                    ):
+                        stored = self.cache_manager.safe_call(
+                            l2.set,
+                            key,
+                            entry,
+                        )
+
+                        if not stored:
+                            return "failed"
+
+                if CacheTier.SEMANTIC in remaining:
+                    semantic = self.cache_manager.semantic
+
+                    if semantic is None:
+                        return "failed"
+
+                    existing = self.cache_manager.safe_call(
+                        semantic.get,
+                        request,
+                        hot_query.strategy,
+                    )
+
+                    if (
+                        existing is None
+                        or not existing.hit
+                        or not self.cache_manager.valid(
+                            existing.entry,
+                            request,
+                            hot_query.strategy,
+                            semantic=True,
+                        )
+                    ):
+                        stored = self.cache_manager.safe_call(
+                            semantic.set,
+                            request,
+                            entry,
+                            hot_query.strategy,
+                        )
+
+                        if not stored:
+                            return "failed"
+
                 logger.info(
-                    "Cache hit: %s | tier=%s",
-                    hot_query.query,
-                    cached.tier,
+                    "Reused cached enrichment: key=%s",
+                    hot_query.query_key,
                 )
 
                 return "cached"
 
-            logger.info(
-                "Cache miss: %s",
-                hot_query.query,
-            )
-
-            # Understand the search intent
+            # Generate enrichment on a complete miss
             understanding = self.understanding_service.understand(
                 request.query
             )
 
-            logger.info(
-                "Detected intent: %s | query=%s",
-                understanding.intent,
-                hot_query.query,
-            )
-
             if understanding.intent == QueryIntent.UNKNOWN:
                 logger.warning(
-                    "Skipped query due to unknown intent: %s",
-                    hot_query.query,
+                    "Unknown intent: key=%s",
+                    hot_query.query_key,
                 )
 
                 return "skipped"
 
-            # Generate a validated execution plan
             plan = self.planning_service.plan(
                 request=request,
                 understanding=understanding,
                 strategy=hot_query.strategy,
             )
 
-            # Store the enriched execution plan
+            # Populate only selected cache tiers
             stored = self.cache_manager.store(
                 request=request,
                 understanding=understanding,
                 execution_plan=plan,
                 strategy=hot_query.strategy,
+                tiers=tiers,
             )
 
             if not stored:
-                logger.warning(
-                    "Cache write failed: %s",
-                    hot_query.query,
-                )
-
                 return "failed"
 
             logger.info(
-                "Background enrichment completed: %s",
-                hot_query.query,
+                "Background enrichment completed: key=%s",
+                hot_query.query_key,
             )
 
             return "enriched"
@@ -116,14 +187,10 @@ class BackgroundEnrichmentWorker:
             return "failed"
 
         finally:
-            latency_ms = (
-                perf_counter() - started_at
-            ) * 1000
-
             logger.info(
-                "Query processing time: %s | %.2f ms",
-                hot_query.query,
-                latency_ms,
+                "Processing time: key=%s | %.2f ms",
+                hot_query.query_key,
+                (perf_counter() - started_at) * 1000,
             )
 
     def run(self, queries: list[HotQuery]) -> dict[str, int]:
@@ -136,8 +203,28 @@ class BackgroundEnrichmentWorker:
             "failed": 0,
         }
 
-        for query in queries:
-            status = self.enrich(query)
+        # Build popularity-based warming plan
+        plan = self.warming_policy.build(queries)
+
+        l2_keys = {
+            query.query_key for query in plan.l2
+        }
+
+        logger.info(
+            "Warming targets: L1=%s | L2=%s | Semantic=%s",
+            len(plan.l1),
+            len(plan.l2),
+            len(plan.semantic),
+        )
+
+        for query in plan.semantic:
+
+            tiers = {CacheTier.SEMANTIC}
+
+            if query.query_key in l2_keys:
+                tiers.add(CacheTier.L2)
+
+            status = self.enrich(query, tiers)
 
             summary["processed"] += 1
             summary[status] += 1
