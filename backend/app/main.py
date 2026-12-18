@@ -34,6 +34,12 @@ from backend.app.storage.semantic_cache_index import (
 from backend.app.events.producer import SearchEventProducer
 from backend.app.cache.l1_preloader import L1Preloader
 from backend.app.cache.refresh_service import CacheRefreshService
+from backend.app.api.interactions import (
+    router as interactions_router,
+)
+from backend.app.events.interaction_producer import (
+    InteractionEventProducer,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -169,7 +175,7 @@ async def lifespan(app: FastAPI):
                             "Cache refresh initialization failed"
                         )
 
-                # Initialize Kafka independently of caching
+                # Initialize Kafka search event producer
                 app.state.event_producer = None
 
                 if settings.kafka_enabled:
@@ -188,6 +194,32 @@ async def lifespan(app: FastAPI):
                     except Exception:
                         logger.exception(
                             "Kafka producer initialization failed"
+                        )
+
+                # Initialize Kafka interaction producer independently
+                app.state.interaction_producer = None
+
+                if settings.kafka_enabled:
+                    try:
+                        interaction_producer = InteractionEventProducer(
+                            bootstrap_servers=settings.kafka_bootstrap_servers,
+                        )
+
+                        resources.callback(
+                            interaction_producer.close
+                        )
+
+                        app.state.interaction_producer = (
+                            interaction_producer
+                        )
+
+                        logger.info(
+                            "Interaction producer initialized"
+                        )
+
+                    except Exception:
+                        logger.exception(
+                            "Interaction producer initialization failed"
                         )
 
                 yield
@@ -226,7 +258,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+# Register API routers
 app.include_router(search_router)
+app.include_router(interactions_router)
 
 
 @app.get("/health")

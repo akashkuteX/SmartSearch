@@ -48,6 +48,20 @@ from backend.app.ranking.affinity_builder import AffinityBuilder
 from backend.app.ranking.personalized_ranker import PersonalizedRanker
 from backend.app.storage.user_profile_repository import UserProfileRepository
 
+from backend.app.events.interaction_producer import (
+    InteractionEventProducer,
+)
+
+def get_interaction_producer(
+    request: Request,
+) -> InteractionEventProducer | None:
+
+    return getattr(
+        request.app.state,
+        "interaction_producer",
+        None,
+    )
+
 def get_event_producer(
     request: Request,
 ) -> SearchEventProducer | None:
