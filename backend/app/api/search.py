@@ -87,6 +87,11 @@ def search_products(
         "semantic",
         "hybrid",
     ] = "keyword",
+    user_id: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=128,
+    ),
     service: KeywordSearchService = Depends(
         get_keyword_service
     ),
@@ -113,6 +118,9 @@ def search_products(
 
     # Start request latency measurement
     started_at = perf_counter()
+
+    # Normalize optional user identity
+    normalized_user_id = user_id.strip() if user_id else None
 
     try:
         # Validate cross-field constraints
@@ -145,7 +153,15 @@ def search_products(
     try:
         # Execute requested retrieval strategy
         if mode == "hybrid" and request.query.strip():
-            response = hybrid_service.search(request)
+
+            # Personalize search for identified users
+            if normalized_user_id:
+                response = hybrid_service.search(
+                    request,
+                    user_id=normalized_user_id,
+                )
+            else:
+                response = hybrid_service.search(request)
 
         elif mode == "semantic":
             response = semantic_service.search(request)

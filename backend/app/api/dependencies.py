@@ -44,6 +44,10 @@ from backend.app.events.producer import SearchEventProducer
 from backend.app.ranking.global_ranker import GlobalRanker
 from backend.app.storage.ranking_repository import RankingRepository
 
+from backend.app.ranking.affinity_builder import AffinityBuilder
+from backend.app.ranking.personalized_ranker import PersonalizedRanker
+from backend.app.storage.user_profile_repository import UserProfileRepository
+
 def get_event_producer(
     request: Request,
 ) -> SearchEventProducer | None:
@@ -94,6 +98,9 @@ def get_hybrid_service(
     fusion=ReciprocalRankFusion(),
     ranking_repository=RankingRepository(),
     global_ranker=GlobalRanker(),
+    profile_repository=UserProfileRepository(),
+    affinity_builder=AffinityBuilder(),
+    personalized_ranker=PersonalizedRanker(),
 )
 def get_semantic_service(
     request: Request,

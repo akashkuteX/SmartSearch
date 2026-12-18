@@ -17,6 +17,10 @@ from backend.app.search.rank_fusion import (
 from backend.app.ranking.global_ranker import GlobalRanker
 from backend.app.storage.ranking_repository import RankingRepository
 
+from backend.app.ranking.affinity_builder import AffinityBuilder
+from backend.app.ranking.personalized_ranker import PersonalizedRanker
+from backend.app.storage.user_profile_repository import UserProfileRepository
+
 
 logger = logging.getLogger(__name__)
 
@@ -31,15 +35,22 @@ class HybridSearchService:
         fusion: ReciprocalRankFusion,
         ranking_repository: RankingRepository | None = None,
         global_ranker: GlobalRanker | None = None,
+        profile_repository: UserProfileRepository | None = None,
+        affinity_builder: AffinityBuilder | None = None,
+        personalized_ranker: PersonalizedRanker | None = None,
     ):
         self.retriever = retriever
         self.fusion = fusion
         self.ranking_repository = ranking_repository
         self.global_ranker = global_ranker
+        self.profile_repository = profile_repository
+        self.affinity_builder = affinity_builder
+        self.personalized_ranker = personalized_ranker
 
     def search(
         self,
         request: SearchRequest,
+        user_id: str | None = None,
     ) -> SearchResponse:
 
         start = perf_counter()
@@ -105,7 +116,9 @@ class HybridSearchService:
         # Apply global ranking before pagination
         if request.sort_by == "relevance":
             results = self.apply_global_ranking(
-                query, results
+                query,
+                results,
+                user_id=user_id,
             )
 
         results = self.sort_results(
@@ -133,10 +146,11 @@ class HybridSearchService:
         )
 
     def apply_global_ranking(
-        self,
-        query: str,
-        results: list[SearchHit],
-    ) -> list[SearchHit]:
+    self,
+    query: str,
+    results: list[SearchHit],
+    user_id: str | None = None,
+) -> list[SearchHit]:
 
         if (
             not results
@@ -145,22 +159,19 @@ class HybridSearchService:
         ):
             return results
 
-        intent = self.global_ranker.intent_ranker.understand(
-            query
-        )
+        intent = self.global_ranker.intent_ranker.understand(query)
 
-        # Avoid unnecessary database calls
         if intent.product_type is None:
             return results
 
         start = perf_counter()
 
         try:
+            # Retrieve metadata once for both ranking stages
             metadata = self.ranking_repository.get_metadata(
                 [hit.product_id for hit in results]
             )
 
-            # Preserve baseline ranking when metadata is unavailable
             if not metadata:
                 return results
 
@@ -171,14 +182,10 @@ class HybridSearchService:
             )
 
             logger.info(
-                "Global ranking completed: candidates=%d "
-                "metadata=%d latency_ms=%.2f",
-                len(results),
-                len(metadata),
+                "Global ranking completed: candidates=%d latency_ms=%.2f",
+                len(ranked),
                 (perf_counter() - start) * 1000,
             )
-
-            return ranked
 
         except Exception:
             logger.exception(
@@ -187,6 +194,53 @@ class HybridSearchService:
 
             return results
 
+        # Anonymous users receive global ranking
+        if (
+            not user_id
+            or self.profile_repository is None
+            or self.affinity_builder is None
+            or self.personalized_ranker is None
+        ):
+            return ranked
+
+        start = perf_counter()
+
+        try:
+            interactions = self.profile_repository.get_interactions(
+                user_id
+            )
+
+            profile = self.affinity_builder.build(
+                user_id,
+                interactions,
+            )
+
+            if profile.is_cold_start:
+                return ranked
+
+            personalized = self.personalized_ranker.rank(
+                query=query,
+                hits=ranked,
+                metadata=metadata,
+                profile=profile,
+            )
+
+            logger.info(
+                "Personalized ranking completed: interactions=%d "
+                "candidates=%d latency_ms=%.2f",
+                profile.interaction_count,
+                len(personalized),
+                (perf_counter() - start) * 1000,
+            )
+
+            return personalized
+
+        except Exception:
+            logger.exception(
+                "Personalization failed; preserving global ranking"
+            )
+
+        return ranked
     @staticmethod
     def sort_results(
         results: list[SearchHit],
