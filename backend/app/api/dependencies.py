@@ -41,6 +41,9 @@ from backend.app.search.query_understanding_service import (
 from backend.app.cache.cache_manager import CacheManager
 from backend.app.events.producer import SearchEventProducer
 
+from backend.app.ranking.global_ranker import GlobalRanker
+from backend.app.storage.ranking_repository import RankingRepository
+
 def get_event_producer(
     request: Request,
 ) -> SearchEventProducer | None:
@@ -87,9 +90,11 @@ def get_hybrid_service(
     )
 
     return HybridSearchService(
-        retriever=retriever,
-        fusion=ReciprocalRankFusion(),
-    )
+    retriever=retriever,
+    fusion=ReciprocalRankFusion(),
+    ranking_repository=RankingRepository(),
+    global_ranker=GlobalRanker(),
+)
 def get_semantic_service(
     request: Request,
 ) -> SemanticSearchService:
