@@ -340,3 +340,421 @@ def test_normal_hybrid_metadata(service):
 
     assert response.mode == "hybrid"
     assert response.degraded is False
+
+@pytest.fixture
+def personalized_service(retriever):
+
+    ranking_repository = Mock()
+    global_ranker = Mock()
+    profile_repository = Mock()
+    affinity_builder = Mock()
+    personalized_ranker = Mock()
+
+    metadata = {
+        UUID(int=i): Mock()
+        for i in range(1, 5)
+    }
+
+    ranking_repository.get_metadata.return_value = metadata
+
+    global_ranker.intent_ranker.understand.return_value = Mock(
+        product_type="headphones"
+    )
+
+    # Simulate global ranking
+    global_ranker.rank.side_effect = (
+        lambda query, hits, metadata: sorted(
+            hits,
+            key=lambda hit: hit.product_id.int,
+        )
+    )
+
+    profile_repository.get_interactions.return_value = [
+        Mock()
+    ]
+
+    affinity_builder.build.return_value = Mock(
+        is_cold_start=False,
+        interaction_count=1,
+    )
+
+    # Simulate personalized ranking
+    personalized_ranker.rank.side_effect = (
+        lambda query, hits, metadata, profile: list(
+            reversed(hits)
+        )
+    )
+
+    return HybridSearchService(
+        retriever=retriever,
+        fusion=ReciprocalRankFusion(),
+        ranking_repository=ranking_repository,
+        global_ranker=global_ranker,
+        profile_repository=profile_repository,
+        affinity_builder=affinity_builder,
+        personalized_ranker=personalized_ranker,
+    )
+
+
+def test_anonymous_global_ranking(personalized_service):
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones")
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3, 4]
+
+    personalized_service.global_ranker.rank.assert_called_once()
+
+    personalized_service.profile_repository.get_interactions.assert_not_called()
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_known_user_personalization(personalized_service):
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [4, 3, 2, 1]
+
+    personalized_service.profile_repository.get_interactions.assert_called_once_with(
+        "user-1"
+    )
+
+    personalized_service.affinity_builder.build.assert_called_once()
+
+    personalized_service.personalized_ranker.rank.assert_called_once()
+
+
+def test_cold_start_global_ranking(personalized_service):
+
+    personalized_service.affinity_builder.build.return_value = Mock(
+        is_cold_start=True,
+        interaction_count=0,
+    )
+
+    personalized_service.profile_repository.get_interactions.return_value = []
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="new-user",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3, 4]
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_profile_failure_preserves_global_ranking(
+    personalized_service,
+):
+
+    personalized_service.profile_repository.get_interactions.side_effect = (
+        RuntimeError("Database unavailable")
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3, 4]
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_affinity_failure_preserves_global_ranking(
+    personalized_service,
+):
+
+    personalized_service.affinity_builder.build.side_effect = (
+        RuntimeError("Profile generation failed")
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3, 4]
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_personalization_failure_preserves_global_ranking(
+    personalized_service,
+):
+
+    personalized_service.personalized_ranker.rank.side_effect = (
+        RuntimeError("Personalization failed")
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [1, 2, 3, 4]
+
+
+def test_global_ranking_failure_preserves_rrf(
+    personalized_service,
+):
+
+    personalized_service.global_ranker.rank.side_effect = (
+        RuntimeError("Global ranking failed")
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [2, 3, 1, 4]
+
+    personalized_service.profile_repository.get_interactions.assert_not_called()
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "sort_by,expected",
+    [
+        ("price_asc", [4, 2, 3, 1]),
+        ("price_desc", [1, 3, 2, 4]),
+        ("rating", [3, 1, 2, 4]),
+    ],
+)
+def test_explicit_sort_bypasses_personalization(
+    personalized_service,
+    sort_by,
+    expected,
+):
+
+    response = personalized_service.search(
+        SearchRequest(
+            query="headphones",
+            sort_by=sort_by,
+        ),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == expected
+
+    personalized_service.ranking_repository.get_metadata.assert_not_called()
+
+    personalized_service.global_ranker.rank.assert_not_called()
+
+    personalized_service.profile_repository.get_interactions.assert_not_called()
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_metadata_reused_for_both_rankers(
+    personalized_service,
+):
+
+    personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    personalized_service.ranking_repository.get_metadata.assert_called_once()
+
+    global_metadata = (
+        personalized_service.global_ranker.rank.call_args.kwargs[
+            "metadata"
+        ]
+    )
+
+    personalized_metadata = (
+        personalized_service.personalized_ranker.rank.call_args.kwargs[
+            "metadata"
+        ]
+    )
+
+    # Both rankers receive the same metadata object
+    assert global_metadata is personalized_metadata
+
+
+def test_personalization_before_pagination(
+    personalized_service,
+):
+
+    response = personalized_service.search(
+        SearchRequest(
+            query="headphones",
+            page=1,
+            page_size=2,
+        ),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [4, 3]
+
+    assert response.total == 4
+    assert response.total_pages == 2
+
+    candidates = (
+        personalized_service.personalized_ranker.rank.call_args.kwargs[
+            "hits"
+        ]
+    )
+
+    # Rank all candidates before slicing the page
+    assert len(candidates) == 4
+
+
+def test_personalized_second_page(
+    personalized_service,
+):
+
+    response = personalized_service.search(
+        SearchRequest(
+            query="headphones",
+            page=2,
+            page_size=2,
+        ),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [2, 1]
+
+
+def test_unsupported_intent_skips_personalization(
+    personalized_service,
+):
+
+    personalized_service.global_ranker.intent_ranker.understand.return_value = (
+        Mock(product_type=None)
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="unknown product"),
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in response.results
+    ] == [2, 3, 1, 4]
+
+    personalized_service.ranking_repository.get_metadata.assert_not_called()
+
+    personalized_service.profile_repository.get_interactions.assert_not_called()
+
+    personalized_service.personalized_ranker.rank.assert_not_called()
+
+
+def test_empty_results_skip_personalization(
+    personalized_service,
+    retriever,
+):
+
+    retriever.retrieve.return_value = RetrievalResult(
+        keyword=make_response([]),
+        semantic=make_response([]),
+        took_ms=5,
+    )
+
+    response = personalized_service.search(
+        SearchRequest(query="headphones"),
+        user_id="user-1",
+    )
+
+    assert response.results == []
+    assert response.total == 0
+
+    personalized_service.ranking_repository.get_metadata.assert_not_called()
+
+    personalized_service.profile_repository.get_interactions.assert_not_called()
+
+
+def test_user_profiles_are_isolated(
+    personalized_service,
+):
+
+    def build_profile(user_id, interactions):
+
+        return Mock(
+            user_id=user_id,
+            is_cold_start=False,
+            interaction_count=1,
+        )
+
+    def rank_for_user(query, hits, metadata, profile):
+
+        if profile.user_id == "user-1":
+            return list(reversed(hits))
+
+        return hits
+
+    personalized_service.affinity_builder.build.side_effect = (
+        build_profile
+    )
+
+    personalized_service.personalized_ranker.rank.side_effect = (
+        rank_for_user
+    )
+
+    request = SearchRequest(query="headphones")
+
+    first = personalized_service.search(
+        request,
+        user_id="user-1",
+    )
+
+    second = personalized_service.search(
+        request,
+        user_id="user-2",
+    )
+
+    anonymous = personalized_service.search(request)
+
+    first_again = personalized_service.search(
+        request,
+        user_id="user-1",
+    )
+
+    assert [
+        hit.product_id.int for hit in first.results
+    ] == [4, 3, 2, 1]
+
+    assert [
+        hit.product_id.int for hit in second.results
+    ] == [1, 2, 3, 4]
+
+    assert [
+        hit.product_id.int for hit in anonymous.results
+    ] == [1, 2, 3, 4]
+
+    assert [
+        hit.product_id.int for hit in first_again.results
+    ] == [4, 3, 2, 1]
+
+    assert [
+        call.args[0]
+        for call in personalized_service.profile_repository.get_interactions.call_args_list
+    ] == ["user-1", "user-2", "user-1"]
