@@ -348,3 +348,89 @@ def test_profile_failure_propagates(service):
 
     with pytest.raises(RuntimeError):
         service.generate_candidates("test-user")
+
+def test_recommend_response(service):
+
+    service.ranking_repository = Mock()
+    service.ranker = Mock()
+
+    service.ranking_repository.get_metadata.return_value = {
+        UUID(int=i): Mock()
+        for i in [1, 2, 3]
+    }
+
+    service.ranker.rank.return_value = [
+        make_product(1),
+        make_product(2),
+    ]
+
+    response = service.recommend("test-user")
+
+    assert response.strategy == "personalized"
+    assert response.user_id == "test-user"
+    assert response.total == 2
+    assert response.degraded is False
+    assert response.took_ms >= 0
+
+
+def test_recommend_batch_metadata(service):
+
+    service.ranking_repository = Mock()
+    service.ranker = Mock()
+
+    service.ranking_repository.get_metadata.return_value = {}
+    service.ranker.rank.return_value = []
+
+    service.recommend("test-user")
+
+    service.ranking_repository.get_metadata.assert_called_once_with(
+        [UUID(int=1), UUID(int=3), UUID(int=2)]
+    )
+
+
+def test_recommend_missing_metadata_degraded(service):
+
+    service.ranking_repository = Mock()
+    service.ranker = Mock()
+
+    service.ranking_repository.get_metadata.return_value = {}
+    service.ranker.rank.return_value = []
+
+    response = service.recommend("test-user")
+
+    assert response.degraded is True
+
+
+def test_recommend_cold_start_strategy(service):
+
+    service.affinity_builder.build.return_value = (
+        make_profile(cold=True)
+    )
+
+    service.ranking_repository = Mock()
+    service.ranker = Mock()
+
+    service.ranking_repository.get_metadata.return_value = {
+        UUID(int=3): Mock(),
+        UUID(int=4): Mock(),
+    }
+
+    service.ranker.rank.return_value = [
+        make_product(4)
+    ]
+
+    response = service.recommend("test-user")
+
+    assert response.strategy == "popular"
+    assert response.total == 1
+    assert response.degraded is False
+
+
+@pytest.mark.parametrize("limit", [0, -1, 101])
+def test_recommend_invalid_limit(service, limit):
+
+    with pytest.raises(ValueError):
+        service.recommend(
+            "test-user",
+            limit=limit,
+        )

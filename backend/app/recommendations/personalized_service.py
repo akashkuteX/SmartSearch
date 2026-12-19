@@ -14,6 +14,16 @@ from backend.app.storage.user_profile_repository import (
     UserProfileRepository,
 )
 
+from time import perf_counter
+
+from backend.app.models.recommendation import RecommendationResponse
+from backend.app.recommendations.recommendation_ranker import (
+    RecommendationRanker,
+)
+from backend.app.storage.ranking_repository import (
+    RankingRepository,
+)
+
 
 AFFINITY_BUDGET = 60
 TRENDING_BUDGET = 20
@@ -65,12 +75,26 @@ class PersonalizedService:
         affinity_builder: AffinityBuilder,
         recommendation_repository: RecommendationRepository,
         popularity_repository: PopularityRepository,
+        ranking_repository: RankingRepository | None = None,
+        ranker: RecommendationRanker | None = None,
     ):
 
         self.profile_repository = profile_repository
         self.affinity_builder = affinity_builder
         self.recommendation_repository = recommendation_repository
         self.popularity_repository = popularity_repository
+
+        self.ranking_repository = (
+            ranking_repository
+            if ranking_repository is not None
+            else RankingRepository()
+        )
+
+        self.ranker = (
+            ranker
+            if ranker is not None
+            else RecommendationRanker()
+        )
 
     @staticmethod
     def allocate_budget(
@@ -128,6 +152,62 @@ class PersonalizedService:
             for category, count in allocations.items()
             if count > 0
         }
+    def recommend(
+    self,
+    user_id: str,
+    limit: int = 20,
+    currency: str = "INR",
+) -> RecommendationResponse:
+
+        if not 1 <= limit <= 100:
+            raise ValueError("Invalid recommendation limit")
+
+        started_at = perf_counter()
+
+        candidates = self.generate_candidates(
+            user_id=user_id,
+            currency=currency,
+        )
+
+        products = candidates.merged
+
+        product_ids = [
+            product.product_id
+            for product in products
+        ]
+
+        # Retrieve ranking metadata in one database query
+        metadata = self.ranking_repository.get_metadata(
+            product_ids
+        )
+
+        results = self.ranker.rank(
+            candidates=products,
+            metadata=metadata,
+            profile=candidates.profile,
+            trending=candidates.trending,
+            discovery=candidates.discovery,
+            limit=limit,
+        )
+
+        return RecommendationResponse(
+            strategy=(
+                "popular"
+                if candidates.profile.is_cold_start
+                else "personalized"
+            ),
+            user_id=candidates.profile.user_id,
+            results=results,
+            total=len(results),
+            took_ms=round(
+                (perf_counter() - started_at) * 1000,
+                2,
+            ),
+            degraded=any(
+                product_id not in metadata
+                for product_id in product_ids
+            ),
+        )
 
     def generate_candidates(
         self,
