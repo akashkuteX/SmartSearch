@@ -41,6 +41,10 @@ from backend.app.events.interaction_producer import (
     InteractionEventProducer,
 )
 
+from backend.app.api.recommendations import (
+    router as recommendations_router,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -261,6 +265,7 @@ app = FastAPI(
 # Register API routers
 app.include_router(search_router)
 app.include_router(interactions_router)
+app.include_router(recommendations_router)
 
 
 @app.get("/health")

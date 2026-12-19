@@ -52,6 +52,58 @@ from backend.app.events.interaction_producer import (
     InteractionEventProducer,
 )
 
+from backend.app.storage.popularity_repository import (
+    PopularityRepository,
+)
+from backend.app.storage.similarity_repository import (
+    SimilarityRepository,
+)
+from backend.app.storage.recommendation_repository import (
+    RecommendationRepository,
+)
+from backend.app.recommendations.similarity_service import (
+    SimilarityService,
+)
+from backend.app.recommendations.personalized_service import (
+    PersonalizedService,
+)
+from backend.app.recommendations.recommendation_ranker import (
+    RecommendationRanker,
+)
+
+
+def get_popularity_repository() -> PopularityRepository:
+
+    return PopularityRepository()
+
+
+def get_similarity_service(
+    request: Request,
+) -> SimilarityService:
+
+    search_repository = SearchRepository(
+        request.app.state.search_client
+    )
+
+    return SimilarityService(
+        similarity_repository=SimilarityRepository(
+            search_repository
+        ),
+        popularity_repository=PopularityRepository(),
+    )
+
+
+def get_personalized_service() -> PersonalizedService:
+
+    return PersonalizedService(
+        profile_repository=UserProfileRepository(),
+        affinity_builder=AffinityBuilder(),
+        recommendation_repository=RecommendationRepository(),
+        popularity_repository=PopularityRepository(),
+        ranking_repository=RankingRepository(),
+        ranker=RecommendationRanker(),
+    )
+
 def get_interaction_producer(
     request: Request,
 ) -> InteractionEventProducer | None:
