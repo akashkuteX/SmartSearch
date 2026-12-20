@@ -30,15 +30,19 @@ export function useInteraction() {
             product_id: productId,
             event_type: eventType,
           },
+          keepalive: true,
         }
       );
 
       if (!response.ok || !data) {
-        throw new Error("Unable to record interaction.");
+        throw new Error(
+          "Unable to record interaction."
+        );
       }
 
       return data;
     },
+
     retry: false,
   });
 }
