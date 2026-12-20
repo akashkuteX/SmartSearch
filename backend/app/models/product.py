@@ -45,3 +45,6 @@ class Product(ProductCreate):
     version: int
     created_at: datetime
     updated_at: datetime
+
+class ProductDetails(ProductCreate):
+    product_id: UUID
