@@ -13,6 +13,19 @@ const UserContext = createContext<string | null>(null);
 
 let memoryUserId: string | null = null;
 
+// Generate an ID that also works over local-network HTTP.
+function generateUserId(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+
+  const id = Array.from(bytes, (byte) =>
+    byte.toString(16).padStart(2, "0")
+  ).join("");
+
+  return `user-${id}`;
+}
+
+// Retrieve or create a persistent anonymous identity.
 function getUserId(): string {
   if (memoryUserId) return memoryUserId;
 
@@ -24,10 +37,10 @@ function getUserId(): string {
       return existing;
     }
   } catch {
-    // Storage may be unavailable.
+    // Browser storage may be unavailable.
   }
 
-  memoryUserId = `user-${crypto.randomUUID()}`;
+  memoryUserId = generateUserId();
 
   try {
     localStorage.setItem(STORAGE_KEY, memoryUserId);
@@ -42,6 +55,7 @@ function subscribe() {
   return () => {};
 }
 
+// Prevent hydration mismatches during server rendering.
 function getServerSnapshot() {
   return null;
 }
