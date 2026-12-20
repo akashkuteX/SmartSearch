@@ -19,3 +19,5 @@ export type InteractionType = InteractionRequest["event_type"];
 export type SearchParams = NonNullable<
   paths["/v1/search"]["get"]["parameters"]["query"]
 >;
+
+export type SearchMode = NonNullable<SearchParams["mode"]>;

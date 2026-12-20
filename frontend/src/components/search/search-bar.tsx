@@ -4,13 +4,16 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import type { SearchMode } from "@/types";
 
 type SearchBarProps = {
   initialQuery?: string;
+  mode?: SearchMode;
 };
 
 export function SearchBar({
   initialQuery = "",
+  mode,
 }: SearchBarProps) {
   const router = useRouter();
   const [query, setQuery] = useState(initialQuery);
@@ -25,6 +28,10 @@ export function SearchBar({
     const params = new URLSearchParams({
       q: trimmedQuery,
     });
+
+    if (mode) {
+      params.set("mode", mode);
+    }
 
     router.push(`/search?${params.toString()}`);
   }

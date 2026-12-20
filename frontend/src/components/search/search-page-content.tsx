@@ -1,38 +1,62 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
+import type { SearchMode } from "@/types";
 import { useSearch } from "@/hooks/use-search";
 import { SearchBar } from "./search-bar";
+import { SearchModeSelector } from "./search-mode-selector";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
 
 type SearchPageContentProps = {
   query: string;
+  mode: SearchMode;
 };
-
-
 
 export function SearchPageContent({
   query,
+  mode,
 }: SearchPageContentProps) {
+  const router = useRouter();
+
   const { data, isPending, isError, refetch } = useSearch({
     q: query,
-    mode: "hybrid",
+    mode,
     page: 1,
     page_size: 20,
     currency: "INR",
     enrich: false,
   });
 
+  // Update the URL when the user changes the search mode.
+  function handleModeChange(nextMode: SearchMode) {
+    if (nextMode === mode) return;
+
+    const params = new URLSearchParams({
+      q: query,
+      mode: nextMode,
+    });
+
+    router.push(`/search?${params.toString()}`);
+  }
 
   return (
     <div className="page-container space-y-8 py-8 sm:py-10">
-      {/* Search input */}
-      <div className="mx-auto max-w-3xl">
+      {/* Search bar and mode selection */}
+      <div className="mx-auto max-w-3xl space-y-4">
         <SearchBar
           key={query}
           initialQuery={query}
+          mode={mode}
         />
+
+        {query && (
+          <SearchModeSelector
+            mode={mode}
+            onChange={handleModeChange}
+          />
+        )}
       </div>
 
       {query ? (
@@ -41,7 +65,7 @@ export function SearchPageContent({
           aria-busy={isPending}
           className="space-y-6"
         >
-          {/* Result summary */}
+          {/* Search result summary */}
           <div className="space-y-2">
             <h1
               id="search-heading"
@@ -59,7 +83,7 @@ export function SearchPageContent({
             )}
           </div>
 
-          {/* Live search results */}
+          {/* Product results and reusable UI states */}
           <ProductCollection
             products={data?.results}
             isPending={isPending}
@@ -73,7 +97,10 @@ export function SearchPageContent({
       ) : (
         /* Explore page without a search query */
         <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <Search className="size-12 text-muted-foreground" />
+          <Search
+            aria-hidden="true"
+            className="size-12 text-muted-foreground"
+          />
 
           <h1 className="text-2xl font-semibold tracking-tight">
             Explore products
