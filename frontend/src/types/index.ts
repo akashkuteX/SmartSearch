@@ -21,3 +21,4 @@ export type SearchParams = NonNullable<
 >;
 
 export type SearchMode = NonNullable<SearchParams["mode"]>;
+export type SearchSort = NonNullable<SearchParams["sort_by"]>;

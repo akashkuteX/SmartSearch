@@ -2,48 +2,63 @@
 
 import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
-import type { SearchMode } from "@/types";
+import type { SearchMode, SearchSort } from "@/types";
 import { useSearch } from "@/hooks/use-search";
+import {
+  buildSearchHref,
+  type SearchUrlState,
+} from "@/lib/search-params";
 import { SearchBar } from "./search-bar";
 import { SearchModeSelector } from "./search-mode-selector";
+import { SortSelector } from "./sort-selector";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
 
 type SearchPageContentProps = {
-  query: string;
-  mode: SearchMode;
+  state: SearchUrlState;
 };
 
 export function SearchPageContent({
-  query,
-  mode,
+  state,
 }: SearchPageContentProps) {
   const router = useRouter();
 
+  const { q: query, mode, sort_by } = state;
+
   const { data, isPending, isError, refetch } = useSearch({
-    q: query,
-    mode,
-    page: 1,
+    ...state,
     page_size: 20,
     currency: "INR",
     enrich: false,
   });
 
-  // Update the URL when the user changes the search mode.
+  // Preserve existing filters and reset pagination.
+  function updateSearch(updates: Partial<SearchUrlState>) {
+    router.push(
+      buildSearchHref({
+        ...state,
+        ...updates,
+        page: 1,
+      }),
+      { scroll: false }
+    );
+  }
+
   function handleModeChange(nextMode: SearchMode) {
     if (nextMode === mode) return;
 
-    const params = new URLSearchParams({
-      q: query,
-      mode: nextMode,
-    });
+    updateSearch({ mode: nextMode });
+  }
 
-    router.push(`/search?${params.toString()}`);
+  function handleSortChange(nextSort: SearchSort) {
+    if (nextSort === sort_by) return;
+
+    updateSearch({ sort_by: nextSort });
   }
 
   return (
     <div className="page-container space-y-8 py-8 sm:py-10">
-      {/* Search bar and mode selection */}
+      {/* Search controls */}
       <div className="mx-auto max-w-3xl space-y-4">
         <SearchBar
           key={query}
@@ -65,37 +80,43 @@ export function SearchPageContent({
           aria-busy={isPending}
           className="space-y-6"
         >
-          {/* Search result summary */}
-          <div className="space-y-2">
-            <h1
-              id="search-heading"
-              className="break-words text-2xl font-bold tracking-tight sm:text-3xl"
-            >
-              Results for &quot;{query}&quot;
-            </h1>
+          {/* Results summary and sorting */}
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0 space-y-2">
+              <h1
+                id="search-heading"
+                className="break-words text-2xl font-bold tracking-tight sm:text-3xl"
+              >
+                Results for &quot;{query}&quot;
+              </h1>
 
-            {data && (
-              <p className="text-sm text-muted-foreground">
-                {formatNumber(data.total)} results
-                {" · "}
-                {formatLatency(data.took_ms)}
-              </p>
-            )}
+              {data && (
+                <p className="text-sm text-muted-foreground">
+                  {formatNumber(data.total)} results
+                  {" · "}
+                  {formatLatency(data.took_ms)}
+                </p>
+              )}
+            </div>
+
+            <SortSelector
+              value={sort_by}
+              onChange={handleSortChange}
+            />
           </div>
 
-          {/* Product results and reusable UI states */}
+          {/* Product results */}
           <ProductCollection
             products={data?.results}
             isPending={isPending}
             isError={isError}
             onRetry={() => refetch()}
             loadingCount={10}
-            emptyMessage="Try using different keywords or a broader product description."
+            emptyMessage="Try using different keywords or adjusting your filters."
             errorMessage="We couldn't complete your search. Please try again."
           />
         </section>
       ) : (
-        /* Explore page without a search query */
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <Search
             aria-hidden="true"
