@@ -16,6 +16,7 @@ import { MobileFilters } from "./mobile-filters";
 import { SearchPagination } from "./search-pagination";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
+import { SearchInsights } from "./search-insights";
 
 type SearchPageContentProps = {
   state: SearchUrlState;
@@ -135,7 +136,7 @@ export function SearchPageContent({
                 />
               </div>
             </div>
-
+            {data && <SearchInsights data={data} />}         
             <ProductCollection
               products={data?.results}
               isPending={isPending}
