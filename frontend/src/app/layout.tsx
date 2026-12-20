@@ -27,18 +27,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html
-  lang="en"
-  className={`${geistSans.variable} ${geistMono.variable}`}
->
-  <body className="font-sans antialiased">
+    <html lang="en" suppressHydrationWarning className={`${geistSans.variable} ${geistMono.variable}`}>
+      <body className="font-sans antialiased">
         <AppProviders>
           <div className="flex min-h-dvh flex-col">
             <Header />
 
-            <main className="min-w-0 flex-1">
-              {children}
-            </main>
+            <main className="min-w-0 flex-1">{children}</main>
 
             <Footer />
           </div>
