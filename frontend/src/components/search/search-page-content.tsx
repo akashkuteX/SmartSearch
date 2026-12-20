@@ -11,6 +11,9 @@ import {
 import { SearchBar } from "./search-bar";
 import { SearchModeSelector } from "./search-mode-selector";
 import { SortSelector } from "./sort-selector";
+import { SearchFilters } from "./search-filters";
+import { MobileFilters } from "./mobile-filters";
+import { SearchPagination } from "./search-pagination";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
 
@@ -23,7 +26,7 @@ export function SearchPageContent({
 }: SearchPageContentProps) {
   const router = useRouter();
 
-  const { q: query, mode, sort_by } = state;
+  const { q: query, mode, sort_by, page } = state;
 
   const { data, isPending, isError, refetch } = useSearch({
     ...state,
@@ -32,7 +35,6 @@ export function SearchPageContent({
     enrich: false,
   });
 
-  // Preserve existing filters and reset pagination.
   function updateSearch(updates: Partial<SearchUrlState>) {
     router.push(
       buildSearchHref({
@@ -56,6 +58,16 @@ export function SearchPageContent({
     updateSearch({ sort_by: nextSort });
   }
 
+  function handlePageChange(nextPage: number) {
+    router.push(
+      buildSearchHref({
+        ...state,
+        page: nextPage,
+      }),
+      { scroll: true }
+    );
+  }
+
   return (
     <div className="page-container space-y-8 py-8 sm:py-10">
       {/* Search controls */}
@@ -75,47 +87,75 @@ export function SearchPageContent({
       </div>
 
       {query ? (
-        <section
-          aria-labelledby="search-heading"
-          aria-busy={isPending}
-          className="space-y-6"
-        >
-          {/* Results summary and sorting */}
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0 space-y-2">
-              <h1
-                id="search-heading"
-                className="break-words text-2xl font-bold tracking-tight sm:text-3xl"
-              >
-                Results for &quot;{query}&quot;
-              </h1>
+        <div className="grid gap-6 lg:grid-cols-[240px_minmax(0,1fr)] xl:gap-8">
+          {/* Desktop filter sidebar */}
+          <aside className="hidden lg:block">
+            <div className="sticky top-24 max-h-[calc(100dvh-7rem)] overflow-y-auto rounded-xl border border-border bg-card p-4">
+              <SearchFilters
+                key={JSON.stringify(state)}
+                state={state}
+                onApply={updateSearch}
+              />
+            </div>
+          </aside>
 
-              {data && (
-                <p className="text-sm text-muted-foreground">
-                  {formatNumber(data.total)} results
-                  {" · "}
-                  {formatLatency(data.took_ms)}
-                </p>
-              )}
+          {/* Search results */}
+          <section
+            aria-labelledby="search-heading"
+            aria-busy={isPending}
+            className="min-w-0 space-y-6"
+          >
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+              <div className="min-w-0 space-y-2">
+                <h1
+                  id="search-heading"
+                  className="break-words text-2xl font-bold tracking-tight sm:text-3xl"
+                >
+                  Results for &quot;{query}&quot;
+                </h1>
+
+                {data && (
+                  <p className="text-sm text-muted-foreground">
+                    {formatNumber(data.total)} results
+                    {" · "}
+                    {formatLatency(data.took_ms)}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3">
+                <MobileFilters
+                  state={state}
+                  onApply={updateSearch}
+                />
+
+                <SortSelector
+                  value={sort_by}
+                  onChange={handleSortChange}
+                />
+              </div>
             </div>
 
-            <SortSelector
-              value={sort_by}
-              onChange={handleSortChange}
+            <ProductCollection
+              products={data?.results}
+              isPending={isPending}
+              isError={isError}
+              onRetry={() => refetch()}
+              loadingCount={12}
+              gridClassName="grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 xl:grid-cols-4"
+              emptyMessage="Try different keywords or adjusting your filters."
+              errorMessage="We couldn't complete your search. Please try again."
             />
-          </div>
 
-          {/* Product results */}
-          <ProductCollection
-            products={data?.results}
-            isPending={isPending}
-            isError={isError}
-            onRetry={() => refetch()}
-            loadingCount={10}
-            emptyMessage="Try using different keywords or adjusting your filters."
-            errorMessage="We couldn't complete your search. Please try again."
-          />
-        </section>
+            {data && (
+              <SearchPagination
+                page={page}
+                totalPages={data.total_pages}
+                onChange={handlePageChange}
+              />
+            )}
+          </section>
+        </div>
       ) : (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
           <Search

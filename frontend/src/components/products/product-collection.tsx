@@ -16,6 +16,7 @@ type ProductCollectionProps = {
   isError: boolean;
   onRetry: () => void;
   loadingCount?: number;
+  gridClassName?: string;
   emptyMessage?: string;
   errorMessage?: string;
 };
@@ -26,11 +27,17 @@ export function ProductCollection({
   isError,
   onRetry,
   loadingCount = 5,
+  gridClassName,
   emptyMessage = "There are no products to display right now.",
   errorMessage = "Something went wrong while retrieving products.",
 }: ProductCollectionProps) {
   if (isPending) {
-    return <ProductGridSkeleton count={loadingCount} />;
+    return (
+      <ProductGridSkeleton
+        count={loadingCount}
+        gridClassName={gridClassName}
+      />
+    );
   }
 
   if (isError && !products) {
@@ -73,5 +80,10 @@ export function ProductCollection({
     );
   }
 
-  return <ProductGrid products={products} />;
+  return (
+    <ProductGrid
+      products={products}
+      gridClassName={gridClassName}
+    />
+  );
 }
