@@ -1,0 +1,67 @@
+import Link from "next/link";
+import { Star } from "lucide-react";
+import type { Product } from "@/types";
+import { formatPrice, formatRating } from "@/lib/format";
+import { ProductImage } from "./product-image";
+
+type ProductCardProps = {
+  product: Product;
+};
+
+export function ProductCard({ product }: ProductCardProps) {
+  const inStock = product.stock > 0;
+
+  return (
+    <Link
+      href={`/products/${product.product_id}`}
+      className="group flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground transition-all hover:border-primary/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+    >
+      <ProductImage
+        key={product.image_url}
+        imageUrl={product.image_url}
+      />
+
+      <div className="flex flex-1 flex-col gap-2 p-4">
+        <p className="truncate text-xs font-medium text-muted-foreground">
+          {product.brand}
+        </p>
+
+        <h3 className="line-clamp-2 min-h-10 text-sm font-semibold leading-5 group-hover:text-primary">
+          {product.title}
+        </h3>
+
+        <div className="flex items-center gap-1.5 text-xs">
+          {product.rating != null ? (
+            <>
+              <Star
+                aria-hidden="true"
+                className="size-4 fill-amber-400 text-amber-500"
+              />
+              <span>{formatRating(product.rating)}</span>
+            </>
+          ) : (
+            <span className="text-muted-foreground">
+              Not rated
+            </span>
+          )}
+        </div>
+
+        <div className="mt-auto space-y-1 pt-2">
+          <p className="text-lg font-bold tracking-tight sm:text-xl">
+            {formatPrice(product.price, product.currency)}
+          </p>
+
+          <p
+            className={
+              inStock
+                ? "text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                : "text-xs font-medium text-destructive"
+            }
+          >
+            {inStock ? "In stock" : "Out of stock"}
+          </p>
+        </div>
+      </div>
+    </Link>
+  );
+}
