@@ -2,7 +2,10 @@ from time import perf_counter
 
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from backend.app.core.metrics import HttpMetrics
+from backend.app.core.metrics import (
+    HttpMetrics,
+    current_http_metrics,
+)
 
 
 STANDARD_METHODS = {
@@ -53,6 +56,11 @@ class PrometheusMiddleware:
 
         self.metrics.requests_in_progress.inc()
 
+        # Share the registry with downstream request handlers.
+        token = current_http_metrics.set(
+            self.metrics
+        )
+
         async def send_with_metrics(message):
 
             nonlocal status_code
@@ -96,4 +104,8 @@ class PrometheusMiddleware:
 
             finally:
 
-                self.metrics.requests_in_progress.dec()
+                try:
+                    self.metrics.requests_in_progress.dec()
+
+                finally:
+                    current_http_metrics.reset(token)

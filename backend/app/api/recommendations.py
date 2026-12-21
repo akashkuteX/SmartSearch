@@ -27,6 +27,10 @@ from backend.app.recommendations.personalized_service import (
     PersonalizedService,
 )
 
+from backend.app.core.service_metrics import (
+    observe_recommendation,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +50,8 @@ DATABASE_ERRORS = (
     "/trending",
     response_model=RecommendationResponse,
 )
+
+@observe_recommendation("trending")
 def get_trending(
     limit: int = Query(default=20, ge=1, le=100),
     days: int = Query(default=30, ge=1, le=90),
@@ -108,6 +114,8 @@ def get_trending(
     "/similar/{product_id}",
     response_model=RecommendationResponse,
 )
+
+@observe_recommendation("similar")
 def get_similar(
     product_id: UUID,
     limit: int = Query(default=20, ge=1, le=100),
@@ -149,6 +157,8 @@ def get_similar(
     "/personalized",
     response_model=RecommendationResponse,
 )
+
+@observe_recommendation("personalized")
 def get_personalized(
     user_id: str = Query(
         min_length=1,
