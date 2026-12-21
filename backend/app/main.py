@@ -40,21 +40,24 @@ from backend.app.api.interactions import (
 from backend.app.events.interaction_producer import (
     InteractionEventProducer,
 )
-
 from backend.app.api.recommendations import (
     router as recommendations_router,
 )
-
 from backend.app.api.products import (
     router as products_router,
 )
 from backend.app.core.logging import configure_logging
-
 from backend.app.middleware.request_context import (
     RequestContextMiddleware,
     unhandled_error_response,
 )
+from backend.app.core.metrics import HttpMetrics
+from backend.app.middleware.prometheus import (
+    PrometheusMiddleware,
+)
 
+
+# Configure structured application logging
 configure_logging()
 
 logger = logging.getLogger(__name__)
@@ -68,13 +71,19 @@ async def lifespan(app: FastAPI):
     try:
         with ExitStack() as resources:
 
+            # Initialize OpenSearch
             app.state.search_client = create_search_client()
-            resources.callback(app.state.search_client.close)
 
+            resources.callback(
+                app.state.search_client.close
+            )
+
+            # Initialize embedding model
             app.state.embedder = await run_in_threadpool(
                 EmbeddingService
             )
 
+            # Dedicated search executor
             app.state.search_executor = ThreadPoolExecutor(
                 max_workers=4,
                 thread_name_prefix="search",
@@ -84,25 +93,38 @@ async def lifespan(app: FastAPI):
             refresh_task = None
 
             try:
+
                 # Initialize cache manager
                 app.state.cache_manager = None
 
                 if settings.cache_enabled:
-                    try:
-                        redis_client = create_redis_client()
-                        resources.callback(redis_client.close)
 
-                        semantic_client = create_semantic_cache_client()
-                        resources.callback(semantic_client.close)
+                    try:
+
+                        redis_client = create_redis_client()
+
+                        resources.callback(
+                            redis_client.close
+                        )
+
+                        semantic_client = (
+                            create_semantic_cache_client()
+                        )
+
+                        resources.callback(
+                            semantic_client.close
+                        )
 
                         # Initialize semantic cache index
                         try:
+
                             await run_in_threadpool(
                                 create_semantic_cache_index,
                                 semantic_client,
                             )
 
                         except Exception as error:
+
                             logger.warning(
                                 "Cache index initialization failed: %s",
                                 type(error).__name__,
@@ -137,9 +159,12 @@ async def lifespan(app: FastAPI):
                             ttl=settings.cache_semantic_ttl,
                         )
 
-                        logger.info("Cache manager initialized")
+                        logger.info(
+                            "Cache manager initialized"
+                        )
 
                     except Exception as error:
+
                         logger.warning(
                             "Cache initialization failed: %s",
                             type(error).__name__,
@@ -154,6 +179,7 @@ async def lifespan(app: FastAPI):
 
                     # Warm L1 before accepting requests
                     try:
+
                         loaded = await run_in_threadpool(
                             preloader.preload
                         )
@@ -164,12 +190,14 @@ async def lifespan(app: FastAPI):
                         )
 
                     except Exception:
+
                         logger.exception(
                             "L1 preloading failed"
                         )
 
                     # Start periodic L1 refresh
                     try:
+
                         refresh_service = CacheRefreshService(
                             preloader=preloader,
                             interval=settings.cache_refresh_interval,
@@ -186,6 +214,7 @@ async def lifespan(app: FastAPI):
                         )
 
                     except Exception:
+
                         logger.exception(
                             "Cache refresh initialization failed"
                         )
@@ -194,19 +223,26 @@ async def lifespan(app: FastAPI):
                 app.state.event_producer = None
 
                 if settings.kafka_enabled:
+
                     try:
+
                         producer = SearchEventProducer(
                             bootstrap_servers=settings.kafka_bootstrap_servers,
                             topic=settings.kafka_search_topic,
                         )
 
-                        resources.callback(producer.close)
+                        resources.callback(
+                            producer.close
+                        )
 
                         app.state.event_producer = producer
 
-                        logger.info("Kafka producer initialized")
+                        logger.info(
+                            "Kafka producer initialized"
+                        )
 
                     except Exception:
+
                         logger.exception(
                             "Kafka producer initialization failed"
                         )
@@ -215,9 +251,14 @@ async def lifespan(app: FastAPI):
                 app.state.interaction_producer = None
 
                 if settings.kafka_enabled:
+
                     try:
-                        interaction_producer = InteractionEventProducer(
-                            bootstrap_servers=settings.kafka_bootstrap_servers,
+
+                        interaction_producer = (
+                            InteractionEventProducer(
+                                bootstrap_servers=settings.kafka_bootstrap_servers,
+                                topic=settings.kafka_interaction_topic,
+                            )
                         )
 
                         resources.callback(
@@ -233,29 +274,38 @@ async def lifespan(app: FastAPI):
                         )
 
                     except Exception:
+
                         logger.exception(
                             "Interaction producer initialization failed"
                         )
 
+                # Application runs until shutdown
                 yield
 
             finally:
+
                 try:
+
                     # Signal cache refresh to stop
                     if refresh_service is not None:
+
                         refresh_service.stop()
 
                     # Wait for refresh operations to finish
                     if refresh_task is not None:
+
                         try:
+
                             await refresh_task
 
                         except Exception:
+
                             logger.exception(
                                 "Cache refresh shutdown failed"
                             )
 
                 finally:
+
                     # Wait for search tasks to finish
                     await run_in_threadpool(
                         app.state.search_executor.shutdown,
@@ -263,8 +313,14 @@ async def lifespan(app: FastAPI):
                     )
 
     finally:
+
+        # Close PostgreSQL connection pool
         close_pool()
 
+
+# --------------------------------------------------
+# Application initialization
+# --------------------------------------------------
 
 app = FastAPI(
     title="SmartSearch",
@@ -273,22 +329,57 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(RequestContextMiddleware)
 
+# --------------------------------------------------
+# Observability
+# --------------------------------------------------
+
+# Initialize Prometheus HTTP metrics
+http_metrics = HttpMetrics()
+
+# Register request correlation middleware
+app.add_middleware(
+    RequestContextMiddleware
+)
+
+# Register Prometheus metrics middleware
+app.add_middleware(
+    PrometheusMiddleware,
+    metrics=http_metrics,
+)
+
+# Register global exception handler
 app.add_exception_handler(
     Exception,
     unhandled_error_response,
 )
 
-# Register API routers
+# Expose Prometheus metrics
+app.add_api_route(
+    "/metrics",
+    http_metrics.response,
+    methods=["GET"],
+    include_in_schema=False,
+)
+
+
+# --------------------------------------------------
+# API routers
+# --------------------------------------------------
+
 app.include_router(search_router)
 app.include_router(interactions_router)
 app.include_router(recommendations_router)
 app.include_router(products_router)
 
 
+# --------------------------------------------------
+# Health and readiness endpoints
+# --------------------------------------------------
+
 @app.get("/health")
 def health():
+
     # Report application liveness
     return {
         "status": "healthy",
@@ -298,12 +389,18 @@ def health():
 
 @app.get("/ready")
 def readiness():
+
     # Verify database availability
     try:
+
         if not check_database():
-            raise RuntimeError("Database unavailable")
+
+            raise RuntimeError(
+                "Database unavailable"
+            )
 
     except Exception:
+
         raise HTTPException(
             status_code=503,
             detail="Database unavailable",
