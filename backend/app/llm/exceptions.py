@@ -17,3 +17,8 @@ class LLMTimeoutError(LLMError):
 # Invalid generated response
 class LLMResponseError(LLMError):
     pass
+
+
+# LLM requests temporarily rejected by the circuit breaker
+class LLMCircuitOpenError(LLMError):
+    pass

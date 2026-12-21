@@ -4,12 +4,14 @@ from typing import TypeVar
 from pydantic import BaseModel, ValidationError
 
 from backend.app.llm.provider import LLMProvider
+from backend.app.llm.circuit_breaker import CircuitBreaker
 
 from backend.app.llm.exceptions import (
     LLMError,
     LLMTimeoutError,
     LLMConnectionError,
     LLMResponseError,
+    LLMCircuitOpenError,
 )
 
 from backend.app.core.metrics import get_http_metrics
@@ -20,8 +22,13 @@ T = TypeVar("T", bound=BaseModel)
 
 class LLMGateway:
 
-    def __init__(self, provider: LLMProvider):
+    def __init__(
+        self,
+        provider: LLMProvider,
+        circuit_breaker: CircuitBreaker | None = None,
+    ):
         self.provider = provider
+        self.circuit_breaker = circuit_breaker
 
     def generate_structured(
         self,
@@ -31,32 +38,31 @@ class LLMGateway:
     ) -> T:
 
         metrics = get_http_metrics()
-
         started_at = perf_counter()
-
         outcome = "unexpected_error"
 
         try:
-
-            # Generate schema from response model.
             schema = response_model.model_json_schema()
 
-            # Generate structured response.
-            raw = self.provider.generate(
-                system_prompt=system_prompt,
-                user_prompt=user_prompt,
-                schema=schema,
-            )
+            def generate() -> str:
+                return self.provider.generate(
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    schema=schema,
+                )
 
-            # Validate generated response.
+            # Protect provider communication.
+            if self.circuit_breaker is not None:
+                raw = self.circuit_breaker.call(generate)
+            else:
+                raw = generate()
+
             try:
-
                 result = response_model.model_validate_json(
                     raw
                 )
 
             except ValidationError as exc:
-
                 raise LLMResponseError(
                     "LLM response failed schema validation"
                 ) from exc
@@ -65,32 +71,27 @@ class LLMGateway:
 
             return result
 
+        except LLMCircuitOpenError:
+            outcome = "circuit_open"
+            raise
+
         except LLMTimeoutError:
-
             outcome = "timeout"
-
             raise
 
         except LLMConnectionError:
-
             outcome = "connection_error"
-
             raise
 
         except LLMResponseError:
-
             outcome = "response_error"
-
             raise
 
         except LLMError:
-
             outcome = "llm_error"
-
             raise
 
         finally:
-
             if metrics is not None:
 
                 metrics.llm_requests_total.labels(

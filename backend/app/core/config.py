@@ -16,9 +16,17 @@ class Settings(BaseSettings):
     db_pool_max_size: int = 10
     db_pool_timeout: float = 5.0
 
+    # Ollama configuration
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen3:1.7b"
-    ollama_timeout: float = 30.0
+
+    ollama_timeout: float = Field(default=30.0, gt=0)
+
+    # Interactive search reliability
+    ollama_search_timeout: float = Field(default=8.0, gt=0)
+
+    llm_circuit_failure_threshold: int = Field(default=3, gt=0)
+    llm_circuit_recovery_timeout: float = Field(default=30.0, gt=0)
 
     # Cache configuration
     cache_enabled: bool = True
