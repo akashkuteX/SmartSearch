@@ -118,6 +118,28 @@ class HttpMetrics:
             registry=self.registry,
         )
 
+                # Kafka producer metrics
+        self.kafka_submission_total = Counter(
+            "smartsearch_kafka_submission_total",
+            "Kafka event queue submission outcomes",
+            ["producer", "outcome"],
+            registry=self.registry,
+        )
+
+        self.kafka_delivery_total = Counter(
+            "smartsearch_kafka_delivery_total",
+            "Kafka event delivery callback outcomes",
+            ["producer", "outcome"],
+            registry=self.registry,
+        )
+
+        self.kafka_poll_errors_total = Counter(
+            "smartsearch_kafka_poll_errors_total",
+            "Kafka producer polling errors",
+            ["producer"],
+            registry=self.registry,
+        )
+
     def response(self) -> Response:
 
         return Response(

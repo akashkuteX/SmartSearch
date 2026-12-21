@@ -229,6 +229,7 @@ async def lifespan(app: FastAPI):
                         producer = SearchEventProducer(
                             bootstrap_servers=settings.kafka_bootstrap_servers,
                             topic=settings.kafka_search_topic,
+                            metrics=http_metrics,
                         )
 
                         resources.callback(
@@ -258,6 +259,7 @@ async def lifespan(app: FastAPI):
                             InteractionEventProducer(
                                 bootstrap_servers=settings.kafka_bootstrap_servers,
                                 topic=settings.kafka_interaction_topic,
+                                metrics=http_metrics,
                             )
                         )
 
