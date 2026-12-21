@@ -48,7 +48,14 @@ from backend.app.api.recommendations import (
 from backend.app.api.products import (
     router as products_router,
 )
+from backend.app.core.logging import configure_logging
 
+from backend.app.middleware.request_context import (
+    RequestContextMiddleware,
+    unhandled_error_response,
+)
+
+configure_logging()
 
 logger = logging.getLogger(__name__)
 
@@ -266,7 +273,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Register API routers
+app.add_middleware(RequestContextMiddleware)
+
+app.add_exception_handler(
+    Exception,
+    unhandled_error_response,
+)
+
 # Register API routers
 app.include_router(search_router)
 app.include_router(interactions_router)
