@@ -61,6 +61,31 @@ class Settings(BaseSettings):
     redis_timeout: float = Field(default=0.5, gt=0)
     cache_refresh_interval: int = 300
 
+    # Kafka consumer reliability
+    kafka_consumer_max_attempts: int = Field(
+        default=3, ge=1, le=5
+    )
+
+    kafka_consumer_retry_delay: float = Field(
+        default=0.25, ge=0, le=2
+    )
+
+    # Independent worker metrics servers
+    kafka_worker_metrics_host: str = "127.0.0.1"
+
+    kafka_search_metrics_port: int = Field(
+        default=9101, ge=1, le=65535
+    )
+
+    kafka_interaction_metrics_port: int = Field(
+        default=9102, ge=1, le=65535
+    )
+
+    # Dependency health probes
+    readiness_timeout: float = Field(
+        default=0.5, gt=0
+    )
+
     # Kafka configuration
     kafka_enabled: bool = True
     kafka_bootstrap_servers: str = "127.0.0.1:9092"
