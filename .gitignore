@@ -40,3 +40,6 @@ Thumbs.db
 
 # Generated hot-query manifest
 data/hot_queries.json
+
+# Generated benchmark and load testing reports
+/reports/
