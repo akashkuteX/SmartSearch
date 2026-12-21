@@ -140,6 +140,29 @@ class HttpMetrics:
             registry=self.registry,
         )
 
+                # LLM execution metrics
+        self.llm_requests_total = Counter(
+            "smartsearch_llm_requests_total",
+            "Total structured LLM generation attempts",
+            ["outcome"],
+            registry=self.registry,
+        )
+
+        self.llm_duration = Histogram(
+            "smartsearch_llm_duration_seconds",
+            "Structured LLM generation duration in seconds",
+            ["outcome"],
+            buckets=LATENCY_BUCKETS,
+            registry=self.registry,
+        )
+
+        self.llm_fallback_total = Counter(
+            "smartsearch_llm_fallback_total",
+            "Total LLM fallback invocations",
+            ["operation"],
+            registry=self.registry,
+        )
+
     def response(self) -> Response:
 
         return Response(
