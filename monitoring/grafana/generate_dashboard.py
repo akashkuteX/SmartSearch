@@ -410,6 +410,60 @@ dashboard = {
     "panels": PANELS,
 }
 
+# -------------------------------------------------
+# Kafka consumer performance
+# -------------------------------------------------
+
+add_panel(
+    "Kafka consumer processing outcomes",
+    "timeseries",
+    0, 52, 12, 8,
+    [(
+        "sum by (worker, outcome) "
+        "(rate(smartsearch_kafka_consumer_events_total"
+        "[$__rate_interval]))",
+        "{{worker}} - {{outcome}}",
+    )],
+    "ops",
+)
+
+add_panel(
+    "Kafka consumer persistence retries",
+    "timeseries",
+    12, 52, 12, 8,
+    [(
+        "sum by (worker) "
+        "(rate(smartsearch_kafka_consumer_retries_total"
+        "[$__rate_interval]))",
+        "{{worker}}",
+    )],
+    "ops",
+)
+
+add_panel(
+    "Kafka consumer P95 processing latency",
+    "timeseries",
+    0, 60, 12, 8,
+    [(
+        "histogram_quantile(0.95, "
+        "sum by (le, worker) "
+        "(rate(smartsearch_kafka_consumer_duration_seconds_bucket"
+        "[$__rate_interval])))",
+        "{{worker}}",
+    )],
+    "s",
+)
+
+add_panel(
+    "Kafka worker availability",
+    "timeseries",
+    12, 60, 12, 8,
+    [(
+        'up{job=~"smartsearch-.*-consumer"}',
+        "{{job}}",
+    )],
+)
+
 
 if __name__ == "__main__":
     output = (
