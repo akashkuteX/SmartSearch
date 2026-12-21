@@ -109,3 +109,21 @@ class InteractionEventProducer:
     def close(self, timeout: float = 5.0) -> int:
 
         return self.producer.flush(timeout)
+
+    def check_health(self, timeout: float = 0.5) -> bool:
+
+        metadata = self.producer.list_topics(
+            timeout=timeout
+        )
+
+        topic = metadata.topics.get(self.topic)
+
+        return bool(
+            topic is not None
+            and topic.error is None
+            and topic.partitions
+            and all(
+                partition.leader >= 0
+                for partition in topic.partitions.values()
+            )
+        )

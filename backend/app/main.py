@@ -4,7 +4,8 @@ import logging
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, ExitStack
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.app.storage.database import (
@@ -12,61 +13,95 @@ from backend.app.storage.database import (
     close_pool,
     check_database,
 )
+
 from backend.app.storage.search_client import (
     create_search_client,
+    create_readiness_search_client,
 )
+
+from backend.app.core.readiness import (
+    check_opensearch,
+    check_redis,
+    check_kafka,
+    check_ollama,
+    evaluate_readiness,
+)
+
 from backend.app.api.search import router as search_router
+
 from backend.app.embeddings.embedding_service import (
     EmbeddingService,
 )
+
 from backend.app.core.config import settings
+
 from backend.app.cache.l1_cache import L1Cache
 from backend.app.cache.l2_cache import L2Cache
 from backend.app.cache.redis_client import create_redis_client
 from backend.app.cache.semantic_cache import SemanticCache
+
 from backend.app.cache.semantic_cache_client import (
     create_semantic_cache_client,
 )
+
 from backend.app.cache.cache_manager import CacheManager
+
 from backend.app.storage.semantic_cache_index import (
     create_semantic_cache_index,
 )
+
 from backend.app.events.producer import SearchEventProducer
 from backend.app.cache.l1_preloader import L1Preloader
 from backend.app.cache.refresh_service import CacheRefreshService
+
 from backend.app.api.interactions import (
     router as interactions_router,
 )
+
 from backend.app.events.interaction_producer import (
     InteractionEventProducer,
 )
+
 from backend.app.api.recommendations import (
     router as recommendations_router,
 )
+
 from backend.app.api.products import (
     router as products_router,
 )
+
 from backend.app.core.logging import configure_logging
+
 from backend.app.middleware.request_context import (
     RequestContextMiddleware,
     unhandled_error_response,
 )
+
 from backend.app.core.metrics import HttpMetrics
+
 from backend.app.middleware.prometheus import (
     PrometheusMiddleware,
 )
 
 from backend.app.core.rate_limiter import RateLimiter
+
 from backend.app.core.traffic_middleware import (
     TrafficControlMiddleware,
 )
 
 
-# Configure structured application logging
+# --------------------------------------------------
+# Logging configuration
+# --------------------------------------------------
+
 configure_logging()
 
 logger = logging.getLogger(__name__)
 
+
+# --------------------------------------------------
+# Application lifecycle
+# --------------------------------------------------
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -74,21 +109,31 @@ async def lifespan(app: FastAPI):
     open_pool()
 
     try:
+
         with ExitStack() as resources:
 
-            # Initialize OpenSearch
+            # Initialize the primary OpenSearch client.
             app.state.search_client = create_search_client()
 
             resources.callback(
                 app.state.search_client.close
             )
 
-            # Initialize embedding model
+            # Dedicated fast-failing readiness client.
+            app.state.readiness_search_client = (
+                create_readiness_search_client()
+            )
+
+            resources.callback(
+                app.state.readiness_search_client.close
+            )
+
+            # Initialize embedding model.
             app.state.embedder = await run_in_threadpool(
                 EmbeddingService
             )
 
-            # Dedicated search executor
+            # Dedicated executor for search operations.
             app.state.search_executor = ThreadPoolExecutor(
                 max_workers=4,
                 thread_name_prefix="search",
@@ -99,14 +144,20 @@ async def lifespan(app: FastAPI):
 
             try:
 
-                # Initialize cache manager
+                # ------------------------------------------
+                # Cache initialization
+                # ------------------------------------------
+
                 app.state.cache_manager = None
+                app.state.redis_client = None
 
                 if settings.cache_enabled:
 
                     try:
 
                         redis_client = create_redis_client()
+
+                        app.state.redis_client = redis_client
 
                         resources.callback(
                             redis_client.close
@@ -120,7 +171,7 @@ async def lifespan(app: FastAPI):
                             semantic_client.close
                         )
 
-                        # Initialize semantic cache index
+                        # Initialize semantic cache index.
                         try:
 
                             await run_in_threadpool(
@@ -135,18 +186,21 @@ async def lifespan(app: FastAPI):
                                 type(error).__name__,
                             )
 
+                        # L1 in-memory cache.
                         l1 = L1Cache(
                             maxsize=settings.cache_l1_maxsize,
                             ttl=settings.cache_l1_ttl,
                             version=settings.cache_version,
                         )
 
+                        # L2 distributed Redis cache.
                         l2 = L2Cache(
                             client=redis_client,
                             ttl=settings.cache_l2_ttl,
                             version=settings.cache_version,
                         )
 
+                        # Semantic query cache.
                         semantic = SemanticCache(
                             client=semantic_client,
                             embedder=app.state.embedder,
@@ -175,14 +229,17 @@ async def lifespan(app: FastAPI):
                             type(error).__name__,
                         )
 
-                # Initialize L1 preloader
+                # ------------------------------------------
+                # Cache preloading and background refresh
+                # ------------------------------------------
+
                 if app.state.cache_manager is not None:
 
                     preloader = L1Preloader(
                         app.state.cache_manager
                     )
 
-                    # Warm L1 before accepting requests
+                    # Warm L1 before accepting requests.
                     try:
 
                         loaded = await run_in_threadpool(
@@ -200,7 +257,7 @@ async def lifespan(app: FastAPI):
                             "L1 preloading failed"
                         )
 
-                    # Start periodic L1 refresh
+                    # Start periodic cache refresh.
                     try:
 
                         refresh_service = CacheRefreshService(
@@ -224,7 +281,10 @@ async def lifespan(app: FastAPI):
                             "Cache refresh initialization failed"
                         )
 
-                # Initialize Kafka search event producer
+                # ------------------------------------------
+                # Kafka search event producer
+                # ------------------------------------------
+
                 app.state.event_producer = None
 
                 if settings.kafka_enabled:
@@ -232,7 +292,9 @@ async def lifespan(app: FastAPI):
                     try:
 
                         producer = SearchEventProducer(
-                            bootstrap_servers=settings.kafka_bootstrap_servers,
+                            bootstrap_servers=(
+                                settings.kafka_bootstrap_servers
+                            ),
                             topic=settings.kafka_search_topic,
                             metrics=http_metrics,
                         )
@@ -253,7 +315,10 @@ async def lifespan(app: FastAPI):
                             "Kafka producer initialization failed"
                         )
 
-                # Initialize Kafka interaction producer independently
+                # ------------------------------------------
+                # Kafka interaction event producer
+                # ------------------------------------------
+
                 app.state.interaction_producer = None
 
                 if settings.kafka_enabled:
@@ -262,7 +327,9 @@ async def lifespan(app: FastAPI):
 
                         interaction_producer = (
                             InteractionEventProducer(
-                                bootstrap_servers=settings.kafka_bootstrap_servers,
+                                bootstrap_servers=(
+                                    settings.kafka_bootstrap_servers
+                                ),
                                 topic=settings.kafka_interaction_topic,
                                 metrics=http_metrics,
                             )
@@ -286,19 +353,19 @@ async def lifespan(app: FastAPI):
                             "Interaction producer initialization failed"
                         )
 
-                # Application runs until shutdown
+                # Application runs until shutdown.
                 yield
 
             finally:
 
                 try:
 
-                    # Signal cache refresh to stop
+                    # Signal cache refresh to stop.
                     if refresh_service is not None:
 
                         refresh_service.stop()
 
-                    # Wait for refresh operations to finish
+                    # Wait for refresh operations to finish.
                     if refresh_task is not None:
 
                         try:
@@ -313,7 +380,7 @@ async def lifespan(app: FastAPI):
 
                 finally:
 
-                    # Wait for search tasks to finish
+                    # Wait for active search operations.
                     await run_in_threadpool(
                         app.state.search_executor.shutdown,
                         wait=True,
@@ -321,7 +388,7 @@ async def lifespan(app: FastAPI):
 
     finally:
 
-        # Close PostgreSQL connection pool
+        # Release PostgreSQL connections.
         close_pool()
 
 
@@ -336,6 +403,11 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+
+# --------------------------------------------------
+# Traffic control
+# --------------------------------------------------
+
 rate_limiter = (
     RateLimiter(
         rate=settings.rate_limit_requests_per_second,
@@ -349,34 +421,38 @@ rate_limiter = (
 app.add_middleware(
     TrafficControlMiddleware,
     rate_limiter=rate_limiter,
-    max_concurrent_requests=settings.api_max_concurrent_requests,
+    max_concurrent_requests=(
+        settings.api_max_concurrent_requests
+    ),
 )
+
 
 # --------------------------------------------------
 # Observability
 # --------------------------------------------------
 
-# Initialize Prometheus HTTP metrics
+# Initialize Prometheus metrics.
 http_metrics = HttpMetrics()
 
-# Register request correlation middleware
+# Register request correlation middleware.
 app.add_middleware(
     RequestContextMiddleware
 )
 
-# Register Prometheus metrics middleware
+# Register Prometheus middleware outside traffic control
+# so rejected requests are also recorded.
 app.add_middleware(
     PrometheusMiddleware,
     metrics=http_metrics,
 )
 
-# Register global exception handler
+# Register global exception handler.
 app.add_exception_handler(
     Exception,
     unhandled_error_response,
 )
 
-# Expose Prometheus metrics
+# Expose Prometheus metrics.
 app.add_api_route(
     "/metrics",
     http_metrics.response,
@@ -402,7 +478,7 @@ app.include_router(products_router)
 @app.get("/health")
 def health():
 
-    # Report application liveness
+    # Liveness is independent of downstream dependencies.
     return {
         "status": "healthy",
         "service": "smartsearch",
@@ -410,25 +486,82 @@ def health():
 
 
 @app.get("/ready")
-def readiness():
+def readiness(request: Request):
 
-    # Verify database availability
-    try:
+    state = request.app.state
 
-        if not check_database():
+    timeout = settings.readiness_timeout
 
-            raise RuntimeError(
-                "Database unavailable"
+    # Core dependencies required for search availability.
+    critical = {
+        "database": lambda: check_database(
+            timeout=timeout
+        ),
+
+        "opensearch": lambda: check_opensearch(
+            getattr(
+                state,
+                "readiness_search_client",
+                None,
             )
-
-    except Exception:
-
-        raise HTTPException(
-            status_code=503,
-            detail="Database unavailable",
-        )
-
-    return {
-        "status": "ready",
-        "database": "healthy",
+        ),
     }
+
+    # Optional dependencies can degrade functionality
+    # without making the entire API unavailable.
+    optional = {
+
+        "redis": (
+            lambda: check_redis(
+                getattr(state, "redis_client", None)
+            )
+        ) if settings.cache_enabled else None,
+
+        "cache_manager": (
+            lambda: getattr(
+                state,
+                "cache_manager",
+                None,
+            ) is not None
+        ) if settings.cache_enabled else None,
+
+        "kafka_search": (
+            lambda: check_kafka(
+                getattr(state, "event_producer", None),
+                timeout,
+            )
+        ) if settings.kafka_enabled else None,
+
+        "kafka_interaction": (
+            lambda: check_kafka(
+                getattr(
+                    state,
+                    "interaction_producer",
+                    None,
+                ),
+                timeout,
+            )
+        ) if settings.kafka_enabled else None,
+
+        "ollama": lambda: check_ollama(
+            host=settings.ollama_host,
+            model=settings.ollama_model,
+            timeout=timeout,
+        ),
+    }
+
+    status_code, response = evaluate_readiness(
+        critical=critical,
+        optional=optional,
+    )
+
+    # Preserve backward compatibility with the existing
+    # database readiness response field.
+    response["database"] = (
+        response["dependencies"]["database"]
+    )
+
+    return JSONResponse(
+        status_code=status_code,
+        content=response,
+    )
