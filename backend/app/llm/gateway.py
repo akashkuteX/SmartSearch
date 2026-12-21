@@ -5,6 +5,7 @@ from pydantic import BaseModel, ValidationError
 
 from backend.app.llm.provider import LLMProvider
 from backend.app.llm.circuit_breaker import CircuitBreaker
+from backend.app.llm.bulkhead import LLMBulkhead
 
 from backend.app.llm.exceptions import (
     LLMError,
@@ -12,6 +13,7 @@ from backend.app.llm.exceptions import (
     LLMConnectionError,
     LLMResponseError,
     LLMCircuitOpenError,
+    LLMBusyError,
 )
 
 from backend.app.core.metrics import get_http_metrics
@@ -26,9 +28,11 @@ class LLMGateway:
         self,
         provider: LLMProvider,
         circuit_breaker: CircuitBreaker | None = None,
+        bulkhead: LLMBulkhead | None = None,
     ):
         self.provider = provider
         self.circuit_breaker = circuit_breaker
+        self.bulkhead = bulkhead
 
     def generate_structured(
         self,
@@ -51,11 +55,24 @@ class LLMGateway:
                     schema=schema,
                 )
 
-            # Protect provider communication.
-            if self.circuit_breaker is not None:
-                raw = self.circuit_breaker.call(generate)
+            def protected_generate() -> str:
+
+                if self.circuit_breaker is not None:
+                    return self.circuit_breaker.call(
+                        generate
+                    )
+
+                return generate()
+
+            # Acquire capacity before calling the
+            # provider or changing circuit state.
+            if self.bulkhead is not None:
+
+                with self.bulkhead.slot():
+                    raw = protected_generate()
+
             else:
-                raw = generate()
+                raw = protected_generate()
 
             try:
                 result = response_model.model_validate_json(
@@ -63,6 +80,7 @@ class LLMGateway:
                 )
 
             except ValidationError as exc:
+
                 raise LLMResponseError(
                     "LLM response failed schema validation"
                 ) from exc
@@ -70,6 +88,10 @@ class LLMGateway:
             outcome = "success"
 
             return result
+
+        except LLMBusyError:
+            outcome = "busy"
+            raise
 
         except LLMCircuitOpenError:
             outcome = "circuit_open"
@@ -92,6 +114,7 @@ class LLMGateway:
             raise
 
         finally:
+
             if metrics is not None:
 
                 metrics.llm_requests_total.labels(

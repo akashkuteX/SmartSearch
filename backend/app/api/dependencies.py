@@ -71,11 +71,15 @@ from backend.app.recommendations.recommendation_ranker import (
     RecommendationRanker,
 )
 from backend.app.llm.circuit_breaker import CircuitBreaker
+from backend.app.llm.bulkhead import LLMBulkhead
 
 # Shared across requests within the API process.
 llm_circuit_breaker = CircuitBreaker(
     failure_threshold=settings.llm_circuit_failure_threshold,
     recovery_timeout=settings.llm_circuit_recovery_timeout,
+)
+llm_bulkhead = LLMBulkhead(
+    max_concurrent=settings.llm_max_concurrent_requests,
 )
 
 
@@ -93,6 +97,7 @@ def get_llm_gateway() -> LLMGateway:
     return LLMGateway(
         provider=provider,
         circuit_breaker=llm_circuit_breaker,
+        bulkhead=llm_bulkhead,
     )
 def get_popularity_repository() -> PopularityRepository:
 

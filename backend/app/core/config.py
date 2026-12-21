@@ -16,6 +16,25 @@ class Settings(BaseSettings):
     db_pool_max_size: int = 10
     db_pool_timeout: float = 5.0
 
+    # API rate limiting
+    rate_limit_enabled: bool = True
+    rate_limit_requests_per_second: float = Field(
+        default=10.0, gt=0
+    )
+    rate_limit_burst: int = Field(default=20, gt=0)
+    rate_limit_max_clients: int = Field(
+        default=10000, gt=0
+    )
+
+    # Concurrency protection
+    api_max_concurrent_requests: int = Field(
+        default=8, gt=0
+    )
+
+    llm_max_concurrent_requests: int = Field(
+        default=1, gt=0
+    )
+
     # Ollama configuration
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen3:1.7b"

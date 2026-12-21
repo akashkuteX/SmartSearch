@@ -56,6 +56,11 @@ from backend.app.middleware.prometheus import (
     PrometheusMiddleware,
 )
 
+from backend.app.core.rate_limiter import RateLimiter
+from backend.app.core.traffic_middleware import (
+    TrafficControlMiddleware,
+)
+
 
 # Configure structured application logging
 configure_logging()
@@ -331,6 +336,21 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+rate_limiter = (
+    RateLimiter(
+        rate=settings.rate_limit_requests_per_second,
+        burst=settings.rate_limit_burst,
+        max_clients=settings.rate_limit_max_clients,
+    )
+    if settings.rate_limit_enabled
+    else None
+)
+
+app.add_middleware(
+    TrafficControlMiddleware,
+    rate_limiter=rate_limiter,
+    max_concurrent_requests=settings.api_max_concurrent_requests,
+)
 
 # --------------------------------------------------
 # Observability

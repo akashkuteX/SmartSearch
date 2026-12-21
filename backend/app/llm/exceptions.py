@@ -22,3 +22,7 @@ class LLMResponseError(LLMError):
 # LLM requests temporarily rejected by the circuit breaker
 class LLMCircuitOpenError(LLMError):
     pass
+
+# LLM concurrency capacity exhausted
+class LLMBusyError(LLMError):
+    pass
