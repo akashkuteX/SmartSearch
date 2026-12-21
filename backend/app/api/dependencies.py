@@ -70,8 +70,35 @@ from backend.app.recommendations.personalized_service import (
 from backend.app.recommendations.recommendation_ranker import (
     RecommendationRanker,
 )
+from backend.app.llm.circuit_breaker import CircuitBreaker
+from backend.app.llm.bulkhead import LLMBulkhead
+
+# Shared across requests within the API process.
+llm_circuit_breaker = CircuitBreaker(
+    failure_threshold=settings.llm_circuit_failure_threshold,
+    recovery_timeout=settings.llm_circuit_recovery_timeout,
+)
+llm_bulkhead = LLMBulkhead(
+    max_concurrent=settings.llm_max_concurrent_requests,
+)
 
 
+def get_llm_gateway() -> LLMGateway:
+
+    provider = OllamaProvider(
+        host=settings.ollama_host,
+        model=settings.ollama_model,
+        timeout=min(
+            settings.ollama_timeout,
+            settings.ollama_search_timeout,
+        ),
+    )
+
+    return LLMGateway(
+        provider=provider,
+        circuit_breaker=llm_circuit_breaker,
+        bulkhead=llm_bulkhead,
+    )
 def get_popularity_repository() -> PopularityRepository:
 
     return PopularityRepository()
@@ -135,15 +162,10 @@ def get_cache_manager(
 
 # Build query understanding dependency
 def get_query_understanding_service() -> QueryUnderstandingService:
-    provider = OllamaProvider(
-        host=settings.ollama_host,
-        model=settings.ollama_model,
-        timeout=settings.ollama_timeout,
+
+    return QueryUnderstandingService(
+        get_llm_gateway()
     )
-
-    gateway = LLMGateway(provider)
-
-    return QueryUnderstandingService(gateway)
 
 def get_hybrid_service(
     request: Request,
@@ -198,19 +220,13 @@ def get_query_planning_service(
     ),
 ) -> QueryPlanningService:
 
-    provider = OllamaProvider(
-        host=settings.ollama_host,
-        model=settings.ollama_model,
-        timeout=settings.ollama_timeout,
-    )
-
-    gateway = LLMGateway(provider)
-
     candidate_retriever = ExpansionCandidateRetriever(
         semantic_service
     )
 
-    expansion_service = QueryExpansionService(gateway)
+    expansion_service = QueryExpansionService(
+        get_llm_gateway()
+    )
 
     return QueryPlanningService(
         candidate_retriever=candidate_retriever,

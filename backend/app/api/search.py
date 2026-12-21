@@ -51,6 +51,11 @@ from backend.app.models.cache import CacheTier
 from backend.app.events.producer import SearchEventProducer
 from backend.app.events.collector import collect_search_event
 
+from backend.app.core.service_metrics import (
+    observe_search,
+    record_cache_lookup,
+)
+
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +70,8 @@ router = APIRouter(
     "/search",
     response_model=EnrichedSearchResponse,
 )
+
+@observe_search
 def search_products(
     q: str = Query(default="", max_length=300),
     page: int = Query(default=1, ge=1),
@@ -194,7 +201,20 @@ def search_products(
                     )
 
                 except Exception:
+                    record_cache_lookup(failed=True)
+
                     logger.exception("Cache lookup failed")
+
+                else:
+                    if (
+                        cached is not None
+                        and cached.hit
+                        and cached.entry is not None
+                    ):
+                        record_cache_lookup(cached.tier)
+
+                    else:
+                        record_cache_lookup()
 
             # Reuse cached enrichment
             if (

@@ -7,6 +7,8 @@ from backend.app.models.events import SearchEvent
 from backend.app.storage.search_event_repository import (
     SearchEventRepository,
 )
+from backend.app.events.reliability import persist_with_retry
+from backend.app.events.consumer_metrics import ConsumerMetrics
 
 
 logger = logging.getLogger(__name__)
@@ -21,8 +23,14 @@ class SearchEventConsumer:
         group_id: str = "smartsearch-analytics-v1",
         repository=None,
         consumer=None,
+        metrics: ConsumerMetrics | None = None,
+        max_attempts: int = 3,
+        retry_delay: float = 0.25,
     ):
         self.topic = topic
+        self.metrics = metrics
+        self.max_attempts = max_attempts
+        self.retry_delay = retry_delay
 
         self.repository = (
             repository
@@ -54,7 +62,7 @@ class SearchEventConsumer:
             if partition.error is not None:
                 raise KafkaException(partition.error)
 
-    def process_message(self, message) -> str:
+    def _process_message(self, message) -> str:
 
         if message.error():
             raise KafkaException(message.error())
@@ -80,7 +88,16 @@ class SearchEventConsumer:
             return "invalid"
 
         # Persist before acknowledging Kafka
-        inserted = self.repository.save(event)
+        inserted = persist_with_retry(
+        operation=lambda: self.repository.save(event),
+        max_attempts=self.max_attempts,
+        initial_delay=self.retry_delay,
+        on_retry=(
+            self.metrics.record_retry
+            if self.metrics is not None
+            else None
+        ),
+    )
 
         self.commit(message)
 
@@ -99,6 +116,14 @@ class SearchEventConsumer:
 
         return "duplicate"
 
+    def process_message(self, message) -> str:
+
+        if self.metrics is None:
+            return self._process_message(message)
+
+        return self.metrics.observe(
+            lambda: self._process_message(message)
+        )
     def run(self):
 
         self._consumer.subscribe([self.topic])
@@ -114,7 +139,7 @@ class SearchEventConsumer:
             if message is None:
                 continue
 
-            self.process_message(message)
+            self._process_message(message)
 
     def close(self):
         self._consumer.close()

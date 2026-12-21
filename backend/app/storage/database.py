@@ -53,8 +53,33 @@ def close_pool():
     pool.close()
 
 
-def check_database():
-    # Verify database connectivity
-    with pool.connection() as conn:
-        result = conn.execute("SELECT 1 AS healthy").fetchone()
+def check_database(timeout: float | None = None) -> bool:
+
+    if timeout is None:
+
+        with pool.connection() as conn:
+
+            result = conn.execute(
+                "SELECT 1 AS healthy"
+            ).fetchone()
+
+            return result["healthy"] == 1
+
+    with pool.connection(timeout=timeout) as conn:
+
+        statement_timeout = max(
+            1,
+            int(timeout * 1000),
+        )
+
+        # Apply a transaction-local statement timeout.
+        conn.execute(
+            "SELECT set_config('statement_timeout', %s, true)",
+            (f"{statement_timeout}ms",),
+        )
+
+        result = conn.execute(
+            "SELECT 1 AS healthy"
+        ).fetchone()
+
         return result["healthy"] == 1

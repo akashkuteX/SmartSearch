@@ -1,19 +1,23 @@
-
 import logging
 
 from backend.app.llm.exceptions import LLMError
 from backend.app.llm.gateway import LLMGateway
+
 from backend.app.llm.prompts.query_understanding import (
     SYSTEM_PROMPT,
     build_user_prompt,
 )
+
 from backend.app.models.query_understanding import (
     QueryUnderstanding,
     QueryIntent,
 )
+
 from backend.app.search.query_guardrails import (
     QueryGuardrails,
 )
+
+from backend.app.core.metrics import get_http_metrics
 
 
 logger = logging.getLogger(__name__)
@@ -31,7 +35,7 @@ class QueryUnderstandingService:
         categories: list[str] | None = None,
     ) -> QueryUnderstanding:
 
-        # Build a conservative interpretation
+        # Build a conservative interpretation.
         interpretation = QueryUnderstanding(
             original_query=query,
             rewritten_query=query,
@@ -40,16 +44,18 @@ class QueryUnderstandingService:
             attributes=[],
         )
 
-        # Apply deterministic validation
+        # Apply deterministic validation.
         result = self.guardrails.validate(
             query,
             interpretation.model_copy(
-                update={"intent": QueryIntent.PRODUCT_SEARCH}
+                update={
+                    "intent": QueryIntent.PRODUCT_SEARCH
+                }
             ),
             categories,
         )
 
-        # Avoid claiming an unverified product intent
+        # Avoid claiming an unverified product intent.
         if result.intent == QueryIntent.PRODUCT_SEARCH:
             result.intent = QueryIntent.UNKNOWN
 
@@ -61,7 +67,7 @@ class QueryUnderstandingService:
         categories: list[str] | None = None,
     ) -> QueryUnderstanding:
 
-        # Validate user input
+        # Validate user input.
         query = query.strip()
 
         if not query:
@@ -76,7 +82,8 @@ class QueryUnderstandingService:
         )
 
         try:
-            # Generate structured interpretation
+
+            # Generate structured interpretation.
             interpretation = self.gateway.generate_structured(
                 system_prompt=SYSTEM_PROMPT,
                 user_prompt=user_prompt,
@@ -85,7 +92,15 @@ class QueryUnderstandingService:
 
         except LLMError as exc:
 
-            # Continue without LLM enrichment
+            metrics = get_http_metrics()
+
+            if metrics is not None:
+
+                metrics.llm_fallback_total.labels(
+                    operation="query_understanding",
+                ).inc()
+
+            # Continue without LLM enrichment.
             logger.warning(
                 "Query understanding fallback: %s",
                 type(exc).__name__,
@@ -93,7 +108,7 @@ class QueryUnderstandingService:
 
             return self.fallback(query, categories)
 
-        # Validate successful LLM responses
+        # Validate successful LLM responses.
         return self.guardrails.validate(
             query,
             interpretation,

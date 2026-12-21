@@ -16,9 +16,36 @@ class Settings(BaseSettings):
     db_pool_max_size: int = 10
     db_pool_timeout: float = 5.0
 
+    # API rate limiting
+    rate_limit_enabled: bool = True
+    rate_limit_requests_per_second: float = Field(
+        default=10.0, gt=0
+    )
+    rate_limit_burst: int = Field(default=20, gt=0)
+    rate_limit_max_clients: int = Field(
+        default=10000, gt=0
+    )
+
+    # Concurrency protection
+    api_max_concurrent_requests: int = Field(
+        default=8, gt=0
+    )
+
+    llm_max_concurrent_requests: int = Field(
+        default=1, gt=0
+    )
+
+    # Ollama configuration
     ollama_host: str = "http://127.0.0.1:11434"
     ollama_model: str = "qwen3:1.7b"
-    ollama_timeout: float = 30.0
+
+    ollama_timeout: float = Field(default=30.0, gt=0)
+
+    # Interactive search reliability
+    ollama_search_timeout: float = Field(default=8.0, gt=0)
+
+    llm_circuit_failure_threshold: int = Field(default=3, gt=0)
+    llm_circuit_recovery_timeout: float = Field(default=30.0, gt=0)
 
     # Cache configuration
     cache_enabled: bool = True
@@ -33,6 +60,31 @@ class Settings(BaseSettings):
     redis_url: str = "redis://127.0.0.1:6381/0"
     redis_timeout: float = Field(default=0.5, gt=0)
     cache_refresh_interval: int = 300
+
+    # Kafka consumer reliability
+    kafka_consumer_max_attempts: int = Field(
+        default=3, ge=1, le=5
+    )
+
+    kafka_consumer_retry_delay: float = Field(
+        default=0.25, ge=0, le=2
+    )
+
+    # Independent worker metrics servers
+    kafka_worker_metrics_host: str = "127.0.0.1"
+
+    kafka_search_metrics_port: int = Field(
+        default=9101, ge=1, le=65535
+    )
+
+    kafka_interaction_metrics_port: int = Field(
+        default=9102, ge=1, le=65535
+    )
+
+    # Dependency health probes
+    readiness_timeout: float = Field(
+        default=0.5, gt=0
+    )
 
     # Kafka configuration
     kafka_enabled: bool = True

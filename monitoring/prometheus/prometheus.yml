@@ -1,0 +1,28 @@
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: smartsearch-api
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - host.docker.internal:8001
+
+  - job_name: smartsearch-search-consumer
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - host.docker.internal:9101
+
+  - job_name: smartsearch-interaction-consumer
+    metrics_path: /metrics
+    static_configs:
+      - targets:
+          - host.docker.internal:9102
+
+  - job_name: prometheus
+    static_configs:
+      - targets:
+          - localhost:9090
