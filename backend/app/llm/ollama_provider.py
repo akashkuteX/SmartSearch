@@ -18,10 +18,12 @@ class OllamaProvider:
         host: str,
         model: str,
         timeout: float = 30.0,
+        keep_alive:str = "15m",
     ):
         self.host = host.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self.keep_alive = keep_alive
 
     def generate(
         self,
@@ -46,6 +48,7 @@ class OllamaProvider:
             "format": schema,
             "stream": False,
             "think": False,
+            "keep_alive": self.keep_alive,
             "options": {
                 "temperature": 0,
                 "num_predict": 512,
