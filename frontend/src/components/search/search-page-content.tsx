@@ -4,10 +4,7 @@ import { useRouter } from "next/navigation";
 import { Search } from "lucide-react";
 import type { SearchMode, SearchSort } from "@/types";
 import { useSearch } from "@/hooks/use-search";
-import {
-  buildSearchHref,
-  type SearchUrlState,
-} from "@/lib/search-params";
+import { buildSearchHref, type SearchUrlState } from "@/lib/search-params";
 import { SearchBar } from "./search-bar";
 import { SearchModeSelector } from "./search-mode-selector";
 import { SortSelector } from "./sort-selector";
@@ -17,14 +14,13 @@ import { SearchPagination } from "./search-pagination";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
 import { SearchInsights } from "./search-insights";
+import { SearchInsightsPanel } from "./search-insights-pannel";
 
 type SearchPageContentProps = {
   state: SearchUrlState;
 };
 
-export function SearchPageContent({
-  state,
-}: SearchPageContentProps) {
+export function SearchPageContent({ state }: SearchPageContentProps) {
   const router = useRouter();
 
   const { q: query, mode, sort_by, page } = state;
@@ -43,7 +39,7 @@ export function SearchPageContent({
         ...updates,
         page: 1,
       }),
-      { scroll: false }
+      { scroll: false },
     );
   }
 
@@ -65,7 +61,7 @@ export function SearchPageContent({
         ...state,
         page: nextPage,
       }),
-      { scroll: true }
+      { scroll: true },
     );
   }
 
@@ -73,17 +69,10 @@ export function SearchPageContent({
     <div className="page-container space-y-8 py-8 sm:py-10">
       {/* Search controls */}
       <div className="mx-auto max-w-3xl space-y-4">
-        <SearchBar
-          key={query}
-          initialQuery={query}
-          mode={mode}
-        />
+        <SearchBar key={query} initialQuery={query} mode={mode} />
 
         {query && (
-          <SearchModeSelector
-            mode={mode}
-            onChange={handleModeChange}
-          />
+          <SearchModeSelector mode={mode} onChange={handleModeChange} />
         )}
       </div>
 
@@ -125,18 +114,23 @@ export function SearchPageContent({
               </div>
 
               <div className="flex flex-wrap items-center gap-3">
-                <MobileFilters
-                  state={state}
-                  onApply={updateSearch}
-                />
+                <MobileFilters state={state} onApply={updateSearch} />
 
-                <SortSelector
-                  value={sort_by}
-                  onChange={handleSortChange}
-                />
+                <SortSelector value={sort_by} onChange={handleSortChange} />
               </div>
             </div>
-            {data && <SearchInsights data={data} />}         
+            {data?.degraded && <SearchInsights data={data} />}
+
+            {data && !isError && (
+              <SearchInsightsPanel
+                key={JSON.stringify({
+                  ...state,
+                  page: 1,
+                  sort_by: "relevance",
+                })}
+                state={state}
+              />
+            )}
             <ProductCollection
               products={data?.results}
               isPending={isPending}
@@ -169,8 +163,8 @@ export function SearchPageContent({
           </h1>
 
           <p className="max-w-md text-sm text-muted-foreground">
-            Enter a product name or describe what you are
-            looking for to get started.
+            Enter a product name or describe what you are looking for to get
+            started.
           </p>
         </div>
       )}

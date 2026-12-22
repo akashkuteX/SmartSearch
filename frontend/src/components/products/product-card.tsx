@@ -51,15 +51,15 @@ export function ProductCard({ product }: ProductCardProps) {
       }}
       className="group flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card text-card-foreground transition-all hover:border-primary/40 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
     >
-      <ProductImage
-        key={product.image_url}
-        imageUrl={product.image_url}
-      />
+      <ProductImage key={product.image_url} imageUrl={product.image_url} />
 
       <div className="flex flex-1 flex-col gap-2 p-4">
-        <p className="truncate text-xs font-medium text-muted-foreground">
-          {product.brand}
-        </p>
+        {product.brand &&
+          !["unknown", "n/a"].includes(product.brand.trim().toLowerCase()) && (
+            <p className="truncate text-xs font-medium text-muted-foreground">
+              {product.brand}
+            </p>
+          )}
 
         <h3 className="line-clamp-2 min-h-10 text-sm font-semibold leading-5 group-hover:text-primary">
           {product.title}
@@ -73,23 +73,16 @@ export function ProductCard({ product }: ProductCardProps) {
                 className="size-4 fill-amber-400 text-amber-500"
               />
 
-              <span>
-                {formatRating(product.rating)}
-              </span>
+              <span>{formatRating(product.rating)}</span>
             </>
           ) : (
-            <span className="text-muted-foreground">
-              Not rated
-            </span>
+            <span className="text-muted-foreground">Not rated</span>
           )}
         </div>
 
         <div className="mt-auto space-y-1 pt-2">
           <p className="text-lg font-bold tracking-tight sm:text-xl">
-            {formatPrice(
-              product.price,
-              product.currency
-            )}
+            {formatPrice(product.price, product.currency)}
           </p>
 
           <p

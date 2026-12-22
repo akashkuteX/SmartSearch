@@ -49,10 +49,6 @@ export function SearchInsights({
             </div>
 
             <div className="min-w-0 flex-1 space-y-3">
-              <h2 className="font-semibold">
-                AI search insights
-              </h2>
-
               {understanding.rewritten_query !==
                 understanding.original_query && (
                 <p className="break-words text-sm text-muted-foreground">
