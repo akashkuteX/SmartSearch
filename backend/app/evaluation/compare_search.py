@@ -4,6 +4,7 @@ import statistics
 from time import perf_counter
 from urllib.parse import urlencode
 from urllib.request import urlopen
+from time import perf_counter, sleep
 
 
 BASE_URL = "http://127.0.0.1:8001/v1/search"
@@ -27,14 +28,17 @@ QUERIES = [
 
 
 def execute_search(query: str, mode: str):
-
     params = urlencode({
         "q": query,
         "mode": mode,
         "page_size": 5,
-        "enrich": "false"
+        "enrich": "false",
     })
 
+    # Respect the API rate limit.
+    sleep(0.15)
+
+    # Exclude pacing delay from response latency.
     start = perf_counter()
 
     with urlopen(
@@ -46,7 +50,6 @@ def execute_search(query: str, mode: str):
     elapsed = (perf_counter() - start) * 1000
 
     return result, elapsed
-
 
 def summarize(latencies: list[float]) -> dict:
 
