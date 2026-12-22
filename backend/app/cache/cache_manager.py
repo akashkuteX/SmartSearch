@@ -41,9 +41,10 @@ class CacheManager:
 
     @staticmethod
     def safe_call(operation, *args):
-        # Isolate cache failures
+        # Isolate cache failures.
         try:
             return operation(*args)
+
         except Exception as error:
             logger.warning(
                 "Cache operation failed: %s",
@@ -51,9 +52,15 @@ class CacheManager:
             )
             return None
 
-    def rebind(self, entry, request):
-        # Preserve expiry and isolate cached objects
+    def rebind(
+        self,
+        entry,
+        request,
+        semantic: bool = False,
+    ):
+        # Isolate cached objects and preserve expiration.
         result = entry.model_copy(deep=True)
+
         query = request.query.strip()
 
         result.normalized_query = (
@@ -61,7 +68,11 @@ class CacheManager:
         )
 
         result.understanding.original_query = query
-        result.understanding.rewritten_query = query
+
+        # Preserve the AI-generated rewrite on exact cache hits.
+        # Reset it only when reusing enrichment across queries.
+        if semantic:
+            result.understanding.rewritten_query = query
 
         result.execution_plan.original_query = query
         result.execution_plan.search_query = query
@@ -72,16 +83,25 @@ class CacheManager:
 
         return result
 
-    def valid(self, entry, request, strategy, semantic=False):
+    def valid(
+        self,
+        entry,
+        request,
+        strategy,
+        semantic=False,
+    ):
         if entry is None:
             return False
 
+        # Reject expired or incompatible cache versions.
         if entry.is_expired() or entry.version != self.version:
             return False
 
+        # Preserve the requested retrieval strategy.
         if entry.execution_plan.strategy != strategy:
             return False
 
+        # Prevent reuse across incompatible explicit filters.
         if entry.execution_plan.filters != request.filters:
             return False
 
@@ -109,7 +129,7 @@ class CacheManager:
 
         key = self.key_builder.build(request, strategy)
 
-        # Check process-local cache
+        # L1: Process-local exact cache.
         if self.l1 is not None:
             entry = self.safe_call(self.l1.get, key)
 
@@ -119,22 +139,27 @@ class CacheManager:
                     entry=self.rebind(entry, request),
                 )
 
-        # Check distributed exact cache
+        # L2: Distributed exact cache.
         if self.l2 is not None:
             entry = self.safe_call(self.l2.get, key)
 
             if self.valid(entry, request, strategy):
                 entry = self.rebind(entry, request)
 
+                # Promote distributed entries into L1.
                 if promote and self.l1 is not None:
-                    self.safe_call(self.l1.set, key, entry)
+                    self.safe_call(
+                        self.l1.set,
+                        key,
+                        entry,
+                    )
 
                 return CacheLookupResult(
                     tier=CacheTier.L2,
                     entry=entry,
                 )
 
-        # Check compatible semantic entries
+        # L3: Compatible semantic cache.
         if self.semantic is not None:
             result = self.safe_call(
                 self.semantic.get,
@@ -149,13 +174,27 @@ class CacheManager:
                     strategy,
                     semantic=True,
                 ):
-                    entry = self.rebind(result.entry, request)
+                    # Rebind semantic entries to the new query.
+                    entry = self.rebind(
+                        result.entry,
+                        request,
+                        semantic=True,
+                    )
 
+                    # Promote semantic hits into exact caches.
                     if promote and self.l1 is not None:
-                        self.safe_call(self.l1.set, key, entry)
+                        self.safe_call(
+                            self.l1.set,
+                            key,
+                            entry,
+                        )
 
                     if promote and self.l2 is not None:
-                        self.safe_call(self.l2.set, key, entry)
+                        self.safe_call(
+                            self.l2.set,
+                            key,
+                            entry,
+                        )
 
                     return CacheLookupResult(
                         tier=CacheTier.SEMANTIC,
@@ -179,7 +218,7 @@ class CacheManager:
         if understanding is None or execution_plan is None:
             return False
 
-        # Preserve existing behavior by default
+        # Populate all cache tiers by default.
         if tiers is None:
             tiers = {
                 CacheTier.L1,
@@ -187,11 +226,11 @@ class CacheManager:
                 CacheTier.SEMANTIC,
             }
 
-        # Skip writes when no tiers are selected
+        # Skip writes when no tiers are selected.
         if not tiers:
             return False
 
-        # Avoid caching unknown-intent fallbacks
+        # Never cache unknown-intent fallbacks.
         if understanding.intent == QueryIntent.UNKNOWN:
             return False
 
@@ -204,27 +243,43 @@ class CacheManager:
             version=self.version,
             created_at=now,
             expires_at=now + timedelta(seconds=self.ttl),
-            understanding=understanding.model_copy(deep=True),
-            execution_plan=execution_plan.model_copy(deep=True),
+            understanding=understanding.model_copy(
+                deep=True
+            ),
+            execution_plan=execution_plan.model_copy(
+                deep=True
+            ),
         )
 
+        # Validate compatibility before persisting.
         if not self.valid(entry, request, strategy):
             return False
 
         key = self.key_builder.build(request, strategy)
+
         stored = False
 
-        # Populate selected L1 cache
+        # Populate selected L1 cache.
         if self.l1 is not None and CacheTier.L1 in tiers:
-            result = self.safe_call(self.l1.set, key, entry)
+            result = self.safe_call(
+                self.l1.set,
+                key,
+                entry,
+            )
+
             stored = bool(result) or stored
 
-        # Populate selected L2 cache
+        # Populate selected L2 cache.
         if self.l2 is not None and CacheTier.L2 in tiers:
-            result = self.safe_call(self.l2.set, key, entry)
+            result = self.safe_call(
+                self.l2.set,
+                key,
+                entry,
+            )
+
             stored = bool(result) or stored
 
-        # Populate selected semantic cache
+        # Populate selected semantic cache.
         if (
             self.semantic is not None
             and CacheTier.SEMANTIC in tiers
@@ -235,6 +290,7 @@ class CacheManager:
                 entry,
                 strategy,
             )
+
             stored = bool(result) or stored
 
         return stored
