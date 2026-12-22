@@ -32,6 +32,7 @@ def execute_search(query: str, mode: str):
         "q": query,
         "mode": mode,
         "page_size": 5,
+        "enrich": "false"
     })
 
     start = perf_counter()
