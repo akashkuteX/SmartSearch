@@ -30,21 +30,26 @@ class QueryPlanningService:
         self,
         request: SearchRequest,
         understanding: QueryUnderstanding,
-        strategy: Literal["keyword", "semantic", "hybrid"] = "hybrid",
+        strategy: Literal[
+            "keyword", "semantic", "hybrid"
+        ] = "hybrid",
     ) -> QueryExecutionPlan:
 
         alternatives = []
 
-        # Skip expansion for unknown intent
-        if understanding.intent != QueryIntent.UNKNOWN:
-            candidates = self.candidate_retriever.retrieve(request)
+        # Expand ambiguous functional needs rather than
+        # explicitly identified product searches.
+        if understanding.intent == QueryIntent.USE_CASE_SEARCH:
+            candidates = self.candidate_retriever.retrieve(
+                request
+            )
 
             alternatives = self.expansion_service.expand(
                 understanding,
                 candidates,
             )
 
-        # Preserve original query and explicit filters
+        # Preserve the requested retrieval strategy and filters.
         return self.plan_builder.build(
             request=request,
             understanding=understanding,

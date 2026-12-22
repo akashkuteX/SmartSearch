@@ -77,9 +77,13 @@ def test_complete_planning_pipeline(
     request_data,
     understanding,
     candidates,
-):
+):  
+    understanding = understanding.model_copy(
+    update={"intent": QueryIntent.USE_CASE_SEARCH}
+)
     retriever.retrieve.return_value = candidates
     expansion_service.expand.return_value = [candidates[0]]
+    
 
     plan = service.plan(
         request_data,
@@ -191,6 +195,10 @@ def test_retrieval_failure_propagates(
     request_data,
     understanding,
 ):
+    understanding = understanding.model_copy(
+        update={"intent": QueryIntent.USE_CASE_SEARCH}
+    )
+
     retriever.retrieve.side_effect = RuntimeError(
         "Retrieval unavailable"
     )
@@ -201,4 +209,23 @@ def test_retrieval_failure_propagates(
             understanding,
         )
 
+def test_product_search_skips_expansion(
+    service,
+    retriever,
+    expansion_service,
+    request_data,
+    understanding,
+):
+    assert understanding.intent == QueryIntent.PRODUCT_SEARCH
+
+    plan = service.plan(
+        request_data,
+        understanding,
+    )
+
+    assert plan.alternatives == []
+    assert plan.intent == QueryIntent.PRODUCT_SEARCH
+    assert plan.filters == request_data.filters
+
+    retriever.retrieve.assert_not_called()
     expansion_service.expand.assert_not_called()
