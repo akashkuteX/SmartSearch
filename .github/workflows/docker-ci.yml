@@ -1,0 +1,96 @@
+name: Docker Build CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  backend-image:
+    name: Backend Docker image
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Build backend image
+        run: |
+          docker build \
+            -f backend/Dockerfile \
+            -t smartsearch-backend:ci \
+            .
+
+      - name: Validate installed dependencies
+        run: |
+          docker run --rm \
+            smartsearch-backend:ci \
+            python -m pip check
+
+      - name: Verify CPU-only PyTorch
+        run: |
+          docker run --rm \
+            smartsearch-backend:ci \
+            python -c "import torch; assert torch.version.cuda is None; print(torch.__version__)"
+
+      - name: Verify non-root runtime
+        run: |
+          docker run --rm \
+            smartsearch-backend:ci \
+            python -c "import os; assert os.getuid() != 0; print(os.getuid())"
+
+      - name: Validate deployment configuration
+        run: |
+          cp .env.example .env
+
+          docker compose \
+            -f docker-compose.yml \
+            -f docker-compose.deploy.yml \
+            --profile offline \
+            config --quiet
+
+  frontend-image:
+    name: Frontend Docker image
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Build frontend image
+        run: |
+          docker build \
+            --build-arg BACKEND_URL=http://backend:8001 \
+            -t smartsearch-frontend:ci \
+            ./frontend
+
+      - name: Verify standalone application
+        run: |
+          docker run --rm \
+            smartsearch-frontend:ci \
+            node -e "require('node:fs').accessSync('server.js'); console.log('Standalone build verified')"
+
+      - name: Verify non-root runtime
+        run: |
+          docker run --rm \
+            smartsearch-frontend:ci \
+            node -e "if (process.getuid() === 0) process.exit(1); console.log(process.getuid())"

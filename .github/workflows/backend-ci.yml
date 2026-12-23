@@ -1,0 +1,150 @@
+name: Backend CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feature/**"
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend tests
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      POSTGRES_DB: smartsearch
+      POSTGRES_USER: smartsearch
+      POSTGRES_PASSWORD: smartsearch_ci_test_only
+      POSTGRES_HOST: "127.0.0.1"
+      POSTGRES_PORT: "5434"
+
+      OPENSEARCH_HOST: http://127.0.0.1:9201
+
+      REDIS_URL: redis://127.0.0.1:6381/0
+
+      KAFKA_ENABLED: "false"
+
+      OLLAMA_HOST: http://127.0.0.1:11434
+
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+      TOKENIZERS_PARALLELISM: "false"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+            backend/constraints-linux-cpu.txt
+
+      - name: Install CPU-only PyTorch
+        run: |
+          python -m pip install \
+            --index-url https://download.pytorch.org/whl/cpu \
+            --constraint backend/constraints-linux-cpu.txt \
+            "torch==2.16.0+cpu"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install \
+            --constraint backend/constraints-linux-cpu.txt \
+            --requirement backend/requirements-dev.txt
+
+          python -m pip check
+
+      - name: Configure OpenSearch host requirements
+        run: |
+          sudo sysctl -w vm.max_map_count=262144
+
+      - name: Start test infrastructure
+        run: |
+          docker compose up -d \
+            --wait \
+            --wait-timeout 180 \
+            postgres opensearch redis
+
+      - name: Initialize catalog schema
+        run: |
+          docker compose exec -T postgres \
+            psql \
+            -v ON_ERROR_STOP=1 \
+            -U "$POSTGRES_USER" \
+            -d "$POSTGRES_DB" \
+            < infrastructure/postgres/migrations/001_create_catalog.sql
+
+      - name: Initialize search events schema
+        run: |
+          docker compose exec -T postgres \
+            psql \
+            -v ON_ERROR_STOP=1 \
+            -U "$POSTGRES_USER" \
+            -d "$POSTGRES_DB" \
+            < backend/app/storage/search_events_schema.sql
+
+      - name: Initialize user interactions schema
+        run: |
+          docker compose exec -T postgres \
+            psql \
+            -v ON_ERROR_STOP=1 \
+            -U "$POSTGRES_USER" \
+            -d "$POSTGRES_DB" \
+            < backend/app/storage/user_interactions_schema.sql
+
+      - name: Verify infrastructure
+        run: |
+          docker compose ps
+
+          curl -fsS \
+            http://127.0.0.1:9201/_cluster/health
+
+          docker compose exec -T redis redis-cli ping
+
+      - name: Run backend test suite
+        run: |
+          mkdir -p reports/ci
+
+          python -m pytest backend/tests \
+            -ra \
+            --junitxml=reports/ci/backend-results.xml
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-test-results
+          path: reports/ci/backend-results.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Collect infrastructure logs on failure
+        if: failure()
+        run: |
+          docker compose ps
+          docker compose logs --tail 100 postgres opensearch redis
+
+      - name: Stop test infrastructure
+        if: always()
+        run: |
+          docker compose down --volumes --remove-orphans
