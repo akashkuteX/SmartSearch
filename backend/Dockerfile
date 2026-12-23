@@ -1,6 +1,5 @@
 FROM python:3.12-slim
 
-# Python runtime configuration
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
@@ -8,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-# System dependencies
+# Install runtime system dependencies
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
@@ -20,23 +19,29 @@ RUN useradd --create-home --uid 10001 appuser \
     && mkdir -p /home/appuser/.cache/huggingface \
     && chown -R appuser:appuser /home/appuser
 
-# Install CPU-only PyTorch before application dependencies
+# Copy dependency definitions
 COPY backend/requirements.txt ./requirements.txt
+COPY backend/constraints-linux-cpu.txt ./constraints-linux-cpu.txt
 
+# Install the verified CPU-only PyTorch version
 RUN python -m pip install \
     --index-url https://download.pytorch.org/whl/cpu \
-    torch
+    --constraint constraints-linux-cpu.txt \
+    "torch==2.16.0+cpu"
 
-RUN python -m pip install -r requirements.txt \
+# Install application dependencies using pinned versions
+RUN python -m pip install \
+    --constraint constraints-linux-cpu.txt \
+    --requirement requirements.txt \
     && python -m pip check
 
-# Copy application code
+# Copy application source
 COPY --chown=appuser:appuser backend/ ./backend/
 
 # Prepare writable shared manifest directory
 RUN mkdir -p /app/data \
     && chown appuser:appuser /app/data
-    
+
 USER appuser
 
 EXPOSE 8001
