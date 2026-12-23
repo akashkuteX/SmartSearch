@@ -1,5 +1,6 @@
 name: smartsearch
 
+# Shared backend environment configuration
 x-backend-environment: &backend-environment
   POSTGRES_HOST: postgres
   POSTGRES_PORT: "5432"
@@ -17,10 +18,22 @@ x-backend-environment: &backend-environment
   KAFKA_SEARCH_METRICS_PORT: "9101"
   KAFKA_INTERACTION_METRICS_PORT: "9102"
 
+# Shared application security configuration
+x-app-security: &app-security
+  security_opt:
+    - "no-new-privileges:true"
+
+  cap_drop:
+    - ALL
+
+  privileged: false
+
 services:
 
   # FastAPI backend
   backend:
+    <<: *app-security
+
     image: smartsearch-backend:local
     container_name: smartsearch-backend
 
@@ -69,6 +82,8 @@ services:
 
   # Next.js frontend
   frontend:
+    <<: *app-security
+
     image: smartsearch-frontend:local
     container_name: smartsearch-frontend
 
@@ -106,6 +121,8 @@ services:
 
   # Kafka search event consumer
   search-consumer:
+    <<: *app-security
+
     image: smartsearch-backend:local
     container_name: smartsearch-search-consumer
 
@@ -137,6 +154,8 @@ services:
 
   # Kafka interaction event consumer
   interaction-consumer:
+    <<: *app-security
+
     image: smartsearch-backend:local
     container_name: smartsearch-interaction-consumer
 
@@ -166,12 +185,15 @@ services:
     stop_signal: SIGINT
     stop_grace_period: 30s
 
-  # Override Prometheus configuration for Docker networking
+  # Prometheus Docker networking configuration
   prometheus:
     volumes:
       - ./monitoring/prometheus/prometheus.deploy.yml:/etc/prometheus/prometheus.yml:ro
-    # On-demand offline enrichment job
+
+  # On-demand offline enrichment job
   offline-worker:
+    <<: *app-security
+
     image: smartsearch-backend:local
 
     profiles:
@@ -212,6 +234,8 @@ services:
         condition: service_healthy
 
     stop_grace_period: 45s
+
+# Persistent shared application storage
 volumes:
   embedding_cache:
   hot_query_data:
