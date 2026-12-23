@@ -1,0 +1,174 @@
+name: smartsearch
+
+x-backend-environment: &backend-environment
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+
+  OPENSEARCH_HOST: http://opensearch:9200
+
+  REDIS_URL: redis://redis:6379/0
+
+  KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+
+  OLLAMA_HOST: http://host.docker.internal:11434
+
+  KAFKA_WORKER_METRICS_HOST: "0.0.0.0"
+
+  KAFKA_SEARCH_METRICS_PORT: "9101"
+  KAFKA_INTERACTION_METRICS_PORT: "9102"
+
+services:
+
+  # FastAPI backend
+  backend:
+    image: smartsearch-backend:local
+    container_name: smartsearch-backend
+
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+
+    restart: unless-stopped
+    init: true
+
+    env_file:
+      - .env
+
+    environment:
+      <<: *backend-environment
+
+    ports:
+      - "127.0.0.1:8001:8001"
+
+    volumes:
+      - embedding_cache:/home/appuser/.cache/huggingface
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/ready', timeout=5)"
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 180s
+
+    stop_grace_period: 45s
+
+  # Next.js frontend
+  frontend:
+    image: smartsearch-frontend:local
+    container_name: smartsearch-frontend
+
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        BACKEND_URL: http://backend:8001
+
+    restart: unless-stopped
+    init: true
+
+    environment:
+      NODE_ENV: production
+      BACKEND_URL: http://backend:8001
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    ports:
+      - "127.0.0.1:3000:3000"
+
+    depends_on:
+      backend:
+        condition: service_healthy
+
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  # Kafka search event consumer
+  search-consumer:
+    image: smartsearch-backend:local
+    container_name: smartsearch-search-consumer
+
+    restart: unless-stopped
+    init: true
+
+    command:
+      - python
+      - -m
+      - backend.app.events.run_consumer
+
+    env_file:
+      - .env
+
+    environment:
+      <<: *backend-environment
+
+    expose:
+      - "9101"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+
+  # Kafka interaction event consumer
+  interaction-consumer:
+    image: smartsearch-backend:local
+    container_name: smartsearch-interaction-consumer
+
+    restart: unless-stopped
+    init: true
+
+    command:
+      - python
+      - -m
+      - backend.app.events.run_interaction_consumer
+
+    env_file:
+      - .env
+
+    environment:
+      <<: *backend-environment
+
+    expose:
+      - "9102"
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+
+    stop_signal: SIGINT
+    stop_grace_period: 30s
+
+  # Override Prometheus configuration for Docker networking
+  prometheus:
+    volumes:
+      - ./monitoring/prometheus/prometheus.deploy.yml:/etc/prometheus/prometheus.yml:ro
+
+volumes:
+  embedding_cache:
