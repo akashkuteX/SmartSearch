@@ -89,7 +89,14 @@ class Settings(BaseSettings):
     # Kafka configuration
     kafka_enabled: bool = True
     kafka_bootstrap_servers: str = "127.0.0.1:9092"
-    kafka_search_topic: str = "search.events"
+    kafka_search_topic: str = Field(
+    default="search.events",
+    min_length=1,
+)
+    kafka_interaction_topic: str = Field(
+    default="user.events",
+    min_length=1,
+)
 
     # Semantic cache
     cache_semantic_ttl: int = Field(default=86400, gt=0)
