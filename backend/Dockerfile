@@ -33,6 +33,10 @@ RUN python -m pip install -r requirements.txt \
 # Copy application code
 COPY --chown=appuser:appuser backend/ ./backend/
 
+# Prepare writable shared manifest directory
+RUN mkdir -p /app/data \
+    && chown appuser:appuser /app/data
+    
 USER appuser
 
 EXPOSE 8001

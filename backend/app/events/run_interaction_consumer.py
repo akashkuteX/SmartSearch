@@ -33,6 +33,7 @@ def main():
 
         consumer = InteractionEventConsumer(
             bootstrap_servers=settings.kafka_bootstrap_servers,
+            topic=settings.kafka_interaction_topic,
             metrics=metrics,
             max_attempts=settings.kafka_consumer_max_attempts,
             retry_delay=settings.kafka_consumer_retry_delay,

@@ -42,6 +42,7 @@ services:
 
     volumes:
       - embedding_cache:/home/appuser/.cache/huggingface
+      - hot_query_data:/app/data
 
     depends_on:
       postgres:
@@ -169,6 +170,48 @@ services:
   prometheus:
     volumes:
       - ./monitoring/prometheus/prometheus.deploy.yml:/etc/prometheus/prometheus.yml:ro
+    # On-demand offline enrichment job
+  offline-worker:
+    image: smartsearch-backend:local
 
+    profiles:
+      - offline
+
+    restart: "no"
+    init: true
+
+    command:
+      - python
+      - -m
+      - backend.app.offline.run_worker
+      - --hours
+      - "24"
+      - --limit
+      - "10"
+      - --min-frequency
+      - "2"
+
+    env_file:
+      - .env
+
+    environment:
+      <<: *backend-environment
+      OLLAMA_SEARCH_TIMEOUT: "90"
+      OLLAMA_TIMEOUT: "90"
+
+    volumes:
+      - embedding_cache:/home/appuser/.cache/huggingface
+      - hot_query_data:/app/data
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+      opensearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+    stop_grace_period: 45s
 volumes:
   embedding_cache:
+  hot_query_data:
