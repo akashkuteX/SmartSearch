@@ -14,7 +14,7 @@ import { SearchPagination } from "./search-pagination";
 import { ProductCollection } from "@/components/products/product-collection";
 import { formatNumber, formatLatency } from "@/lib/format";
 import { SearchInsights } from "./search-insights";
-import { SearchInsightsPanel } from "./search-insights-pannel";
+import { SearchInsightsPanel } from "./search-insights-panel";
 
 type SearchPageContentProps = {
   state: SearchUrlState;

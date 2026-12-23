@@ -95,7 +95,10 @@ function InsightsRequest({
         role="status"
         className="flex items-center gap-3 rounded-lg bg-muted/50 p-4"
       >
-        <Loader2 className="size-5 shrink-0 animate-spin text-primary" />
+        <Loader2
+          aria-hidden="true"
+          className="size-5 shrink-0 animate-spin text-primary"
+        />
 
         <p className="text-sm text-muted-foreground">
           Analyzing your search...
@@ -104,18 +107,20 @@ function InsightsRequest({
     );
   }
 
-  const unavailable =
+  if (
     isError ||
     !data?.query_understanding ||
-    data.query_understanding.intent === "unknown";
-
-  if (unavailable) {
+    data.query_understanding.intent === "unknown"
+  ) {
     return (
       <div
         role="status"
         className="flex flex-wrap items-start gap-3 rounded-lg border border-border p-4"
       >
-        <AlertCircle className="mt-0.5 size-5 shrink-0 text-muted-foreground" />
+        <AlertCircle
+          aria-hidden="true"
+          className="mt-0.5 size-5 shrink-0 text-muted-foreground"
+        />
 
         <div className="min-w-0 flex-1 space-y-1">
           <p className="text-sm font-medium">
