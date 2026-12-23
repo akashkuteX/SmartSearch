@@ -6,3 +6,5 @@ opensearch-py
 sentence-transformers
 cachetools==8.0.5
 redis==8.2.1
+confluent-kafka
+prometheus-client
